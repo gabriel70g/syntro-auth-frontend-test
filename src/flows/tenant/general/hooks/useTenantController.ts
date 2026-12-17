@@ -34,12 +34,16 @@ export function useTenantController() {
     const { claims } = useSessionClaims();
     const isGlobalAdmin = claims?.role === 'admin';
 
-    const load = useCallback(async () => {
+    const fetchTenant = useCallback(async () => {
         const http = await getMyTenant();
         const outcome = mapMyTenantResponse(http.status, http.body);
         if (outcome.kind === 'owned') writeActiveTenant({ id: outcome.tenant.id, name: outcome.tenant.name });
-        setState(outcome);
+        return outcome;
     }, []);
+
+    const load = useCallback(async () => {
+        setState(await fetchTenant());
+    }, [fetchTenant]);
 
     const reload = useCallback(async () => {
         setState({ kind: 'loading' });
@@ -47,8 +51,9 @@ export function useTenantController() {
     }, [load]);
 
     useEffect(() => {
-        void load();
-    }, [load]);
+        // El estado se guarda cuando llega la respuesta, no en el cuerpo del efecto.
+        void fetchTenant().then(setState);
+    }, [fetchTenant]);
 
     const createTenant = useCallback(
         async (e: React.FormEvent<HTMLFormElement>) => {

@@ -37,14 +37,19 @@ export function useApplicationsController(tenantId: string) {
     const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
     const [copiedId, setCopiedId] = useState<string | null>(null);
 
-    const load = useCallback(async () => {
+    const fetchList = useCallback(async (): Promise<ApplicationsOutcome> => {
         const http = await listApplications(tenantId);
-        setList(mapApplicationsResponse(http.status, http.body));
+        return mapApplicationsResponse(http.status, http.body);
     }, [tenantId]);
 
+    const load = useCallback(async () => {
+        setList(await fetchList());
+    }, [fetchList]);
+
     useEffect(() => {
-        void load();
-    }, [load]);
+        // El estado se guarda cuando llega la respuesta, no en el cuerpo del efecto.
+        void fetchList().then(setList);
+    }, [fetchList]);
 
     const openCreate = useCallback(() => {
         setError(null);
