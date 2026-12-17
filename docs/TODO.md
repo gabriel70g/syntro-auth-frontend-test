@@ -47,9 +47,6 @@
 
 ## Gaps
 
-- [ ] **`pnpm audit --prod` en rojo desde antes de E18** (2026-12-17): `next@16.3.5` tiene 3 critical y 3 high
-      (se arreglan con `next >=16.4.1`) y `sharp` / `source-map-js`, que vienen con next, una high cada uno. No lo
-      trajo la migración de los links: `main` ya estaba así. Subir next es un cambio aparte, con su build y su E2E.
 - [ ] **Probar en el navegador los cuatro links del correo** (reset, verificar email, baja de 2FA, invitación) con
       un mail real de producción: que la URL quede sin `#token=` y que la acción ande. El E2E cubre el BFF por HTTP,
       no el JavaScript de la página.
@@ -87,6 +84,12 @@
   la suite elige su contraseña (cifrada como en login); el BFF agrega el token desde la cookie
   (`POST /api/auth/invitations/accept`, `inject: 'link:invite'`). Al terminar no la manda al login de esta consola:
   entra por la app que la invitó. Copy nuevo, a revisar por el usuario.
+- 2026-12-17 — **next 16.3.5 → 16.4.6** (y `eslint-config-next`). `pnpm audit --prod --audit-level high` estaba en
+  rojo sin tocar nada: avisos publicados después de septiembre (next: 3 critical y 3 high; `sharp` y
+  `source-map-js` vía next). Ahora 0 high y 0 critical; `source-map-js` se fuerza a `^1.2.2` con un override porque
+  `postcss` (que trae next) todavía pide la 1.2.1. Queda 1 moderate: `semver` 6.3.1 vía `styled-jsx` → `@babel/core`.
+  El lint nuevo de `react-hooks` (7.1.1) marcaba como setState síncrono los efectos de carga de `/tenant`: ahora el
+  efecto trae el dato y lo guarda en el `.then`, mismo comportamiento.
 - 2026-09-15 — Ficha del repo (`.claude/rules/00-sf-gate.md`), este TODO y el mapa de pantallas
   (`docs/MAPA_PANTALLAS.md`).
 - 2026-09-15 — **Dependencias:** next 16.3.5, react 19.3.0, Node 22, overrides de `browserslist`,
