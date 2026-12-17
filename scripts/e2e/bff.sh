@@ -208,6 +208,46 @@ check "guard de página → Location relativa a /login" "/login" \
   "$(curl -s -D - -o /dev/null 'http://localhost:3001/tenant' | hdr Location)"
 docker rm -f "$FC-sin-origen" >/dev/null 2>&1
 
+say "Links con el token en el fragmento (E18): la página lo entrega a /api/bff/link"
+LINKJ='{"kind":"invite","token":"tok-e2e-frag-1"}'
+check "link cross-site → 403" 403 "$(status -X POST -H 'Origin: https://evil.example' -H 'Sec-Fetch-Site: cross-site' -H "$J" -d "$LINKJ" "$F/api/bff/link")"
+check "link sin Origin ni Sec-Fetch-Site → 403" 403 "$(status -X POST -H "$J" -d "$LINKJ" "$F/api/bff/link")"
+check "link con kind fuera de la lista → 400" 400 "$(status -X POST -H "$ORIGIN" -H "$SAME" -H "$J" -d '{"kind":"admin","token":"abc"}' "$F/api/bff/link")"
+check "link con caracteres que no son de un token → 400" 400 "$(status -X POST -H "$ORIGIN" -H "$SAME" -H "$J" -d '{"kind":"invite","token":"a b<x>"}' "$F/api/bff/link")"
+check "link sin JSON → 400" 400 "$(status -X POST -H "$ORIGIN" -H "$SAME" -H "$J" -d 'no-json' "$F/api/bff/link")"
+curl -s -D "$W/bfflink.h" -o "$W/bfflink.json" -X POST -H "$ORIGIN" -H "$SAME" -H "$J" -d "$LINKJ" "$F/api/bff/link"
+check "link válido → 200" 200 "$(head -1 "$W/bfflink.h" | awk '{print $2}')"
+check "cookie de link HttpOnly" yes "$(grep -i '^set-cookie: __Host-sa_link=' "$W/bfflink.h" | grep -qi httponly && echo yes || echo no)"
+check "la respuesta no devuelve el token" 0 "$(grep -c 'tok-e2e-frag-1' "$W/bfflink.json")"
+check "página /accept-invitation sin sesión → 200" 200 "$(status "$F/accept-invitation")"
+
+say "Invitación: aceptar por el BFF con el token del fragmento"
+# Sin suite ni SMTP en el entorno: la invitación se siembra como la deja POST /api/auth/invitations (cuenta sin
+# contraseña y sin verificar, token e índice en Redis). Lo que se prueba es el camino página → BFF → backend.
+INV_TENANT=$(register "InvCo$(date +%s)" "owner-inv-$(date +%s)@e2e.test")
+INV_EMAIL="invitada-$(date +%s)@e2e.test"
+sql "INSERT INTO syntro_auth.users (tenant_id, email, normalized_email) VALUES ('$INV_TENANT', '$INV_EMAIL', '$INV_EMAIL')" >/dev/null
+INV_UID=$(uid "$INV_EMAIL")
+INV_TOK="tok-e2e-inv-$(date +%s)"
+redis SET "SyntroAuth:invite:token:$INV_TOK" "$INV_UID" PX 600000 >/dev/null
+redis SET "SyntroAuth:invite:user:$INV_UID" "SyntroAuth:invite:token:$INV_TOK" PX 600000 >/dev/null
+check "antes de aceptar, el login da 401" 401 "$(bff_login "$INV_TENANT" "$INV_EMAIL" "$W/inv-pre.jar" | python3 -c 'import sys,json;print(json.load(sys.stdin)["statusCode"])')"
+INV_JAR="$W/inv.jar"
+curl -s -o /dev/null -c "$INV_JAR" -X POST -H "$ORIGIN" -H "$SAME" -H "$J" \
+  -d "{\"kind\":\"invite\",\"token\":\"$INV_TOK\",\"tenantId\":\"$INV_TENANT\"}" "$F/api/bff/link"
+ACC=$(curl -s -D "$W/acc.h" -b "$INV_JAR" -c "$INV_JAR" -X POST -H "$ORIGIN" -H "$SAME" -H "$J" \
+  -d "{\"password\":\"$(enc "$E2E_PASSWORD")\"}" "$F/api/auth/invitations/accept")
+check "aceptar → 200 con la cuenta" "200 $INV_UID" "$(echo "$ACC" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(d["statusCode"],d["data"]["userId"])')"
+check "aceptar borra la cookie del link" yes "$(grep -i '^set-cookie: __Host-sa_link=;' "$W/acc.h" >/dev/null && echo yes || echo no)"
+check "la cuenta queda verificada" t "$(sql "SELECT is_email_verified FROM syntro_auth.users WHERE id='$INV_UID'")"
+check "después de aceptar, el login entra" 200 "$(bff_login "$INV_TENANT" "$INV_EMAIL" "$W/inv-post.jar" | python3 -c 'import sys,json;print(json.load(sys.stdin)["statusCode"])')"
+curl -s -o /dev/null -c "$INV_JAR" -X POST -H "$ORIGIN" -H "$SAME" -H "$J" \
+  -d "{\"kind\":\"invite\",\"token\":\"$INV_TOK\"}" "$F/api/bff/link"
+check "el mismo link otra vez → 400 INVALID_TOKEN" "400 INVALID_TOKEN" "$(curl -s -b "$INV_JAR" -X POST -H "$ORIGIN" -H "$SAME" -H "$J" \
+  -d "{\"password\":\"$(enc "$E2E_PASSWORD")\"}" "$F/api/auth/invitations/accept" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(d["statusCode"],d["error"]["code"])')"
+check "aceptar sin cookie de link → 400 LINK_TOKEN_MISSING" "400 LINK_TOKEN_MISSING" "$(curl -s -X POST -H "$ORIGIN" -H "$SAME" -H "$J" \
+  -d '{"password":"x"}' "$F/api/auth/invitations/accept" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(d["statusCode"],d["error"]["code"])')"
+
 say "Logs"
 check "logs del front sin JWT" 0 "$(docker logs "$FC" 2>&1 | grep -c 'eyJ')"
 check "logs del front sin el email" 0 "$(docker logs "$FC" 2>&1 | grep -c "$EMAIL")"

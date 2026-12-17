@@ -2,18 +2,20 @@
 
 import Link from 'next/link';
 import { AuthFlowBrandMark } from '@common/components/AuthFlowBrandMark';
+import { useLinkToken } from '@common/hooks/useLinkToken';
 import { LoginArtBackground } from '@flows/login/general/components/LoginArtBackground';
 import { useResetPasswordPageController } from '@flows/reset-password/general/hooks/useResetPasswordPageController';
 import '@flows/login/general/login.css';
 
 /**
- * Why: Nueva contraseña tras click en el correo. El token lo guardó el servidor en una cookie HttpOnly al abrir el
- * link (la URL ya no lo tiene); `hasToken` dice si esa cookie está.
+ * Why: Nueva contraseña tras click en el correo. El token queda en una cookie HttpOnly del BFF: lo pasa el proxy si
+ * vino en la query, o `useLinkToken` si vino en el fragmento (E18). `hasToken` dice si la cookie ya estaba.
  */
 export function ResetPasswordScreen({ hasToken }: { hasToken: boolean }) {
-    const c = useResetPasswordPageController(hasToken);
+    const link = useLinkToken('reset', hasToken);
+    const c = useResetPasswordPageController(link === 'ready');
 
-    const missingToken = !hasToken;
+    const missingToken = link === 'missing';
 
     return (
         <div className="login-container">
@@ -27,7 +29,11 @@ export function ResetPasswordScreen({ hasToken }: { hasToken: boolean }) {
                     </p>
                 </div>
 
-                {missingToken ? (
+                {link === 'checking' ? (
+                    <div className="login-form">
+                        <p className="login-subtitle">Verificando el enlace…</p>
+                    </div>
+                ) : missingToken ? (
                     <div className="login-form">
                         <div className="error-message">
                             <svg className="error-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
