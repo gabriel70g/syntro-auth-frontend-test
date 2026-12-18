@@ -14,9 +14,7 @@ Esta es una **maqueta/demo** que demuestra:
 
 ## ⚠️ Nota Importante
 
-Este proyecto usa **validación de contraseña simplificada** (solo no vacía) **a propósito** para demostrar el flujo básico.
-
-**En producción**, conviene añadir en tu propio código reglas de complejidad (longitud, mayúsculas, etc.) antes de cifrar y enviar la contraseña. Esta maqueta no las incluye a propósito.
+Al elegir una contraseña (registro, reset e invitación), el front pide **mínimo 12 caracteres** antes de cifrarla y enviarla. Es el mismo mínimo que `PasswordPolicy` del backend, que es quien decide: también rechaza las contraseñas filtradas. Si cambia allá, se cambia en `src/common/lib/password-validation.ts`.
 
 ## 🛡️ Consola de seguridad + 2FA autoservicio
 

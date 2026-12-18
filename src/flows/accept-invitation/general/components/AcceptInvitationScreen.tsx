@@ -2,6 +2,7 @@
 
 import { AuthFlowBrandMark } from '@common/components/AuthFlowBrandMark';
 import { useLinkToken } from '@common/hooks/useLinkToken';
+import { PASSWORD_HINT } from '@common/lib/password-validation';
 import { LoginArtBackground } from '@flows/login/general/components/LoginArtBackground';
 import { useAcceptInvitationController } from '@flows/accept-invitation/general/hooks/useAcceptInvitationController';
 import '@flows/login/general/login.css';
@@ -85,6 +86,7 @@ export function AcceptInvitationScreen({ hasToken }: { hasToken: boolean }) {
                                 </svg>
                                 <input
                                     id="invite-password"
+                                    aria-describedby="invite-password-hint"
                                     type="password"
                                     value={c.password}
                                     onChange={(e) => c.setPassword(e.target.value)}
@@ -94,6 +96,9 @@ export function AcceptInvitationScreen({ hasToken }: { hasToken: boolean }) {
                                     autoComplete="new-password"
                                 />
                             </div>
+                            <p id="invite-password-hint" className="form-hint">
+                                {PASSWORD_HINT}
+                            </p>
                         </div>
 
                         <div className="form-group">

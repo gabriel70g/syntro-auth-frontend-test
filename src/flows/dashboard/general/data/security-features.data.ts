@@ -22,7 +22,7 @@ export interface SecurityFeature {
 export const SECURITY_FEATURES: readonly SecurityFeature[] = [
     // ── Core (criptografía + transporte) ────────────────────────────
     { name: 'Cifrado RSA-OAEP', desc: 'Contraseña cifrada con clave pública antes de enviar; nunca viaja en texto plano.', tag: 'Core' },
-    { name: 'Validación en cliente (SRP)', desc: 'Contraseña validada antes de enviar; no vacía. Sin gastar CPU del backend.', tag: 'Core' },
+    { name: 'Validación en cliente (SRP)', desc: 'Contraseña validada antes de enviar: mínimo 12 caracteres. Sin gastar CPU del backend.', tag: 'Core' },
     { name: 'Anti-replay (handshake)', desc: 'Seed único por intento, consumido una sola vez vía Redis GETDEL.', tag: 'Core' },
     { name: 'Argon2id', desc: 'Hashing configurable (16/32/64MB) con versionado automático. Cada hash recuerda sus parámetros originales; migración gradual sin re-encriptar.', tag: 'Core' },
     { name: 'Rate limiting', desc: '5 intentos / 15 min por IP en login (Redis sliding window).', tag: 'Core' },

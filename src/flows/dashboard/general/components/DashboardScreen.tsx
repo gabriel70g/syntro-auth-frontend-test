@@ -39,7 +39,7 @@ export function DashboardScreen() {
                 <Banner variant="info" className="mb-6 text-left">
                     <p className="m-0">
                         <strong>Demo:</strong> Este frontend es un ejemplo de integración con SyntroAuth.
-                        La contraseña acepta cualquier valor no vacío <em>a propósito</em> y el access token
+                        El access token
                         se persiste en <code className="text-xs bg-[var(--color-info-bg)] px-1 py-px rounded">sessionStorage</code> para
                         simplificar la demo (en producción sería solo en memoria con refresh automático).
                     </p>

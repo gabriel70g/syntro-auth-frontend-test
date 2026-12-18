@@ -67,13 +67,15 @@
 ## Sugerencias
 
 - [ ] **Restos de demo en el copy:** placeholder `demo12345678` en la password del login
-      (`LoginCredentialForm.tsx:111`), "Cualquier valor no vacío" en registro y reset, "Ejemplo: cualquier
-      contraseña no vacía" en `ResetPasswordScreen.tsx`; README "Demo / Maqueta"; `package.json` `frontend_test`.
+      (`LoginCredentialForm.tsx:111`); README "Demo / Maqueta"; `package.json` `frontend_test`.
 - [ ] **~30 exports sin uso fuera de su archivo**, casi todos tipos (búsqueda en `src/` y `app/`, 2026-09-15,
       anterior al BFF).
 
 ## Hecho
 
+- 2026-12-18 — **Mínimo de 12 caracteres a la vista.** Registro, reset e invitación lo muestran debajo del campo y lo
+  validan antes de enviar. Hasta ahora solo se enteraba quien enviaba una corta y recibía `WEAK_PASSWORD`; el copy
+  decía «cualquier valor no vacío», que dejó de ser cierto cuando el backend sumó su política.
 - 2026-12-17 — **Links del correo con el token en el fragmento (E18 del backend).** El backend dejó de mandar
   `?token=` y manda `#token=…`, que el navegador no envía al servidor: los links de reset, verificar email y baja
   de 2FA iban a llegar siempre «sin token». Ahora la página lee el fragmento una sola vez (`useLinkToken`), limpia
