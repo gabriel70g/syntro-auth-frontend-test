@@ -4,20 +4,26 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { postAuthMfaDisableConfirm } from '@common/api/clients/mfa.http.client';
 import { mapUnknownToErrorMessage } from '@common/api/mappers/error-message.mapper';
+import { useLinkToken } from '@common/hooks/useLinkToken';
 
 type Phase = 'loading' | 'ok' | 'error';
 
 /**
- * Why: Consume el token del correo (sin JWT); confirma baja de 2FA en el API. El token lo guardó el servidor en una
- * cookie HttpOnly al abrir el link (la URL ya no lo tiene); `hasToken` dice si esa cookie está.
+ * Why: Consume el token del correo (sin JWT); confirma baja de 2FA en el API. El token queda en una cookie HttpOnly
+ * del BFF: lo pasa el proxy si vino en la query, o `useLinkToken` si vino en el fragmento (E18). `hasToken` dice si
+ * la cookie ya estaba.
  */
 export function MfaDisableConfirmScreen({ hasToken }: { hasToken: boolean }) {
     const router = useRouter();
-    const [phase, setPhase] = useState<Phase>(hasToken ? 'loading' : 'error');
-    const [message, setMessage] = useState(hasToken ? '' : 'Enlace inválido: falta el token.');
+    const link = useLinkToken('mfa-disable', hasToken);
+    const [flowPhase, setPhase] = useState<Phase>('loading');
+    const [flowMessage, setMessage] = useState('');
+    // Sin token no hay nada que confirmar: se deriva del link, no se copia a otro estado.
+    const phase: Phase = link === 'missing' ? 'error' : flowPhase;
+    const message = link === 'missing' ? 'Enlace inválido: falta el token.' : flowMessage;
 
     useEffect(() => {
-        if (!hasToken) return;
+        if (link !== 'ready') return;
         let alive = true;
         void (async () => {
             const { ok, body } = await postAuthMfaDisableConfirm();
@@ -33,7 +39,7 @@ export function MfaDisableConfirmScreen({ hasToken }: { hasToken: boolean }) {
         return () => {
             alive = false;
         };
-    }, [hasToken]);
+    }, [link]);
 
     return (
         <div

@@ -6,8 +6,10 @@ import { COOKIE, TTL_SECONDS, encodeLink, setCookie, type LinkKind } from '@serv
  * Why: corre antes de cada ruta.
  * 1. Headers de seguridad en todas las respuestas, y CSP con nonce por pedido en las páginas (Next aplica el
  *    nonce a sus scripts; `script-src` sin `unsafe-inline`).
- * 2. Tokens de un solo uso de los links del correo: pasan de la URL a una cookie HttpOnly y se redirige a la URL
- *    limpia, así el token no queda en el historial ni en el Referer.
+ * 2. Tokens de un solo uso de los links del correo en la query (`?token=`, el formato anterior a E18): pasan de la
+ *    URL a una cookie HttpOnly y se redirige a la URL limpia, así el token no queda en el historial ni en el Referer.
+ *    Desde E18 el backend manda el token en el fragmento (`#token=`), que no llega acá: lo captura la página
+ *    (`useLinkToken`) y lo entrega a `/api/bff/link`. La rama de la query queda mientras haya links viejos vivos.
  * 3. Páginas con sesión: sin cookie de sesión redirige a `/login` sin servir la pantalla. Es UI: la
  *    autorización la aplica el backend.
  */
@@ -16,6 +18,7 @@ const LINK_PAGES: Readonly<Record<string, LinkKind>> = {
     '/reset-password': 'reset',
     '/verify-email': 'verify',
     '/settings/security/mfa/disable-confirm': 'mfa-disable',
+    '/accept-invitation': 'invite',
 };
 const SESSION_PAGES: readonly string[] = ['/tenant', '/admin/users', '/dashboard', '/settings/security/mfa'];
 const MFA_PAGES: readonly string[] = ['/login/2fa', '/mfa/setup'];

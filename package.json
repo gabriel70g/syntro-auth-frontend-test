@@ -13,7 +13,7 @@
     "lint": "eslint"
   },
   "dependencies": {
-    "next": "16.3.5",
+    "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-qr-code": "^2.0.18"
@@ -24,7 +24,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.3.5",
+    "eslint-config-next": "16.4.6",
     "tailwindcss": "^4",
     "typescript": "^5"
   },
@@ -32,7 +32,8 @@
     "overrides": {
       "browserslist": "^4.28.7",
       "baseline-browser-mapping": "^2.11.0",
-      "@babel/core": "^7.29.6"
+      "@babel/core": "^7.29.6",
+      "source-map-js": "^1.2.2"
     }
   }
 }

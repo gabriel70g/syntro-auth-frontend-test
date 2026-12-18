@@ -8,7 +8,7 @@
 export type RouteAuth = 'none' | 'session' | 'mfa';
 /** login: access + refresh o token temporal · access: solo access (step-up elevado). */
 export type RouteCapture = 'none' | 'login' | 'access';
-export type RouteInject = 'none' | 'mfa-temp-token' | 'link:reset' | 'link:verify' | 'link:mfa-disable';
+export type RouteInject = 'none' | 'mfa-temp-token' | 'link:reset' | 'link:verify' | 'link:mfa-disable' | 'link:invite';
 
 export interface RouteRule {
     readonly method: string;
@@ -42,6 +42,7 @@ const RULES: readonly RouteRule[] = [
     rule('POST', '/api/auth/mfa/setup', 'mfa'),
     rule('POST', '/api/auth/mfa/enable', 'mfa'),
     rule('POST', '/api/auth/mfa/disable/confirm', 'none', { inject: 'link:mfa-disable' }),
+    rule('POST', '/api/auth/invitations/accept', 'none', { inject: 'link:invite' }),
     rule('POST', '/api/auth/step-up/challenge', 'session'),
     rule('POST', '/api/auth/step-up/verify', 'session', { capture: 'access' }),
 

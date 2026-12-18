@@ -8,18 +8,23 @@ import { postAccountMfaConfirmSync } from "@common/api/clients/mfa.http.client";
 import { mapMfaConfirmHttpToOutcome } from "@common/api/mappers/mfa.mapper";
 import { downloadRecoveryCodesTxt } from "@common/lib/recovery-codes-download";
 import { homePathForRole } from "@common/lib/home-path";
+import { useLinkToken } from "@common/hooks/useLinkToken";
 
 /**
- * Why: confirma el email con el token del link. El token lo guardó el servidor en una cookie HttpOnly al abrir el
- * link (la URL ya no lo tiene); `hasToken` dice si esa cookie está. Al confirmar, el BFF deja la sesión en cookies.
+ * Why: confirma el email con el token del link. El token queda en una cookie HttpOnly del BFF: lo pasa el proxy si
+ * vino en la query, o `useLinkToken` si vino en el fragmento (E18). `hasToken` dice si la cookie ya estaba. Al
+ * confirmar, el BFF deja la sesión en cookies.
  */
 export function VerifyEmailScreen({ hasToken }: { hasToken: boolean }) {
     const router = useRouter();
+    const link = useLinkToken("verify", hasToken);
 
     // Machine State: "verifying" | "verified_setup_needed" | "enabling" | "complete_recovery_codes" | "error"
-    const [state, setState] = useState<string>(hasToken ? "verifying" : "error");
-
-    const [message, setMessage] = useState(hasToken ? "Verificando tu correo electrónico..." : "Token no válido o faltante.");
+    const [flowState, setState] = useState<string>("verifying");
+    const [flowMessage, setMessage] = useState("Verificando tu correo electrónico...");
+    // Sin token no hay nada que verificar: se deriva del link, no se copia a otro estado.
+    const state = link === "missing" ? "error" : flowState;
+    const message = link === "missing" ? "Token no válido o faltante." : flowMessage;
     const [twoFactorSecret, setTwoFactorSecret] = useState<string | null>(null);
     const [authenticated, setAuthenticated] = useState(false);
     const [homePath, setHomePath] = useState(homePathForRole(undefined));
@@ -31,7 +36,7 @@ export function VerifyEmailScreen({ hasToken }: { hasToken: boolean }) {
     const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
 
     useEffect(() => {
-        if (!hasToken) return;
+        if (link !== "ready") return;
 
         const verifyEmail = async () => {
             const { ok, body } = await postVerifyEmailConfirm();
@@ -58,7 +63,7 @@ export function VerifyEmailScreen({ hasToken }: { hasToken: boolean }) {
         };
 
         void verifyEmail();
-    }, [hasToken]);
+    }, [link]);
 
     const handleEnableMfa = async (e: React.FormEvent) => {
         e.preventDefault();

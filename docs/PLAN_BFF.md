@@ -103,7 +103,9 @@ llega a `main` por separado.
 | Access vencido + 2 pedidos simultáneos (2 pestañas) | Un solo refresh al backend; los dos pedidos siguen | E2E: `redis`/log del backend con un solo `refresh` + sin `TOKEN_THEFT_DETECTED` |
 | Refresh revocado o robado | Cookies borradas, 401 `SESSION_EXPIRED`, cliente a `/login` | E2E: revocar sesión y pedir `/api/tenants/mine` |
 | Ruta protegida sin cookie | 307 a `/login` sin HTML de la pantalla | `curl -I /tenant` |
-| `?token=` en `/reset-password`, `/verify-email`, `/…/disable-confirm` | 303 a la URL sin query + cookie `HttpOnly` de vida corta | `curl -I` |
+| `?token=` en `/reset-password`, `/verify-email`, `/…/disable-confirm`, `/accept-invitation` (links viejos) | 303 a la URL sin query + cookie `HttpOnly` de vida corta | `curl -I` |
+| `#token=` en esas páginas (E18: el backend lo manda en el fragmento, que no llega al servidor) | La página lo lee una vez, limpia la URL con `replaceState` y lo entrega a `POST /api/bff/link`, que lo guarda en la misma cookie `HttpOnly` y no lo devuelve | E2E: `curl` a `/api/bff/link` |
+| `POST /api/bff/link` desde otro sitio, con `kind` fuera de la lista o con un token que no tiene forma de token | 403 / 400, sin cookie: otro sitio no puede plantar un link ajeno | E2E |
 | Script inyectado sin nonce | Bloqueado por CSP | `curl -I` (CSP con nonce, sin `unsafe-inline` en `script-src`) + consola sin violaciones en las pantallas legítimas |
 | Backend caído | 502 `BACKEND_UNAVAILABLE`, sin stack ni URL interna | E2E con `docker stop` del backend |
 | Respuesta de login con tokens | El JSON que llega al navegador no trae `accessToken`/`refreshToken`/`tempToken` | E2E: `curl` al BFF |

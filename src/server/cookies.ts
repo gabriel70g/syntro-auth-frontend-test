@@ -1,4 +1,5 @@
 import type { NextResponse } from 'next/server';
+import { isLinkKind, type LinkKind } from '@common/lib/link-kinds';
 import { secondsToExpiry } from '@server/jwt-claims';
 
 /**
@@ -58,17 +59,15 @@ export function clearSession(res: NextResponse): void {
     clearCookie(res, COOKIE.mfa);
 }
 
-/* ── Token de un solo uso de un link del correo (reset, verificación, baja de 2FA) ── */
+/* ── Token de un solo uso de un link del correo (reset, verificación, baja de 2FA, invitación) ── */
 
-export type LinkKind = 'reset' | 'verify' | 'mfa-disable';
+export type { LinkKind };
 
 export interface LinkToken {
     readonly kind: LinkKind;
     readonly token: string;
     readonly tenantId: string | null;
 }
-
-const LINK_KINDS: readonly LinkKind[] = ['reset', 'verify', 'mfa-disable'];
 
 export function encodeLink(link: LinkToken): string {
     return Buffer.from(JSON.stringify(link)).toString('base64url');
@@ -78,7 +77,7 @@ export function decodeLink(value: string | undefined): LinkToken | null {
     if (!value) return null;
     try {
         const parsed = JSON.parse(Buffer.from(value, 'base64url').toString('utf8')) as Partial<LinkToken>;
-        if (!parsed.kind || !LINK_KINDS.includes(parsed.kind) || typeof parsed.token !== 'string' || !parsed.token) return null;
+        if (!isLinkKind(parsed.kind) || typeof parsed.token !== 'string' || !parsed.token) return null;
         return { kind: parsed.kind, token: parsed.token, tenantId: typeof parsed.tenantId === 'string' ? parsed.tenantId : null };
     } catch {
         return null;

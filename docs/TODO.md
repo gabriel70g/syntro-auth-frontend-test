@@ -1,6 +1,6 @@
 # TODO — frontend de SyntroAuth
 
-> Fuente de verdad del estado (ver `.claude/rules/00-sf-gate.md`). Verificado el 2026-09-15.
+> Fuente de verdad del estado (ver `.claude/rules/00-sf-gate.md`). Verificado el 2026-09-15; links del correo, 2026-12-17.
 > **Bug** = impacto observable con fail-path. **Gap** = falta algo que un producto real necesita.
 > **Sugerencia** = limpieza sin impacto hoy. Las decisiones de producto se marcan como tales.
 
@@ -47,6 +47,12 @@
 
 ## Gaps
 
+- [ ] **Probar en el navegador los cuatro links del correo** (reset, verificar email, baja de 2FA, invitación) con
+      un mail real de producción: que la URL quede sin `#token=` y que la acción ande. El E2E cubre el BFF por HTTP,
+      no el JavaScript de la página.
+- [ ] **La rama `?token=` de `proxy.ts` es del formato viejo.** Queda mientras pueda haber links viejos vivos (el
+      más largo vence en 72 h, la invitación); después se borra junto con su chequeo en `scripts/e2e/bff.sh`.
+
 - [ ] **Step-up 2FA de la consola de admin sin E2E.** El BFF captura el token elevado (`capture: 'access'` en
       `/api/auth/step-up/verify`), pero `scripts/e2e/bff.sh` no crea un admin global. Verificado en código, no
       ejecutado.
@@ -68,6 +74,22 @@
 
 ## Hecho
 
+- 2026-12-17 — **Links del correo con el token en el fragmento (E18 del backend).** El backend dejó de mandar
+  `?token=` y manda `#token=…`, que el navegador no envía al servidor: los links de reset, verificar email y baja
+  de 2FA iban a llegar siempre «sin token». Ahora la página lee el fragmento una sola vez (`useLinkToken`), limpia
+  la URL con `history.replaceState` y lo entrega a `POST /api/bff/link` (same-origin obligatorio), que lo guarda
+  en la cookie HttpOnly del link de siempre. Excepción aprobada por el usuario a «el token nunca al alcance del JS
+  de la página»: lo toca un instante, no lo guarda en estado ni en storage, y la respuesta del BFF no lo devuelve.
+- 2026-12-17 — **Pantalla para aceptar una invitación** (`/accept-invitation`): la persona invitada por una app de
+  la suite elige su contraseña (cifrada como en login); el BFF agrega el token desde la cookie
+  (`POST /api/auth/invitations/accept`, `inject: 'link:invite'`). Al terminar no la manda al login de esta consola:
+  entra por la app que la invitó. Copy nuevo, a revisar por el usuario.
+- 2026-12-17 — **next 16.3.5 → 16.4.6** (y `eslint-config-next`). `pnpm audit --prod --audit-level high` estaba en
+  rojo sin tocar nada: avisos publicados después de septiembre (next: 3 critical y 3 high; `sharp` y
+  `source-map-js` vía next). Ahora 0 high y 0 critical; `source-map-js` se fuerza a `^1.2.2` con un override porque
+  `postcss` (que trae next) todavía pide la 1.2.1. Queda 1 moderate: `semver` 6.3.1 vía `styled-jsx` → `@babel/core`.
+  El lint nuevo de `react-hooks` (7.1.1) marcaba como setState síncrono los efectos de carga de `/tenant`: ahora el
+  efecto trae el dato y lo guarda en el `.then`, mismo comportamiento.
 - 2026-09-15 — Ficha del repo (`.claude/rules/00-sf-gate.md`), este TODO y el mapa de pantallas
   (`docs/MAPA_PANTALLAS.md`).
 - 2026-09-15 — **Dependencias:** next 16.3.5, react 19.3.0, Node 22, overrides de `browserslist`,
