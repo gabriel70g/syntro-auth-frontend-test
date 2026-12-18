@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { AuthFlowBrandMark } from '@common/components/AuthFlowBrandMark';
 import type { RegisterData } from '@common/domain/auth.domain';
 import { BRAND } from '@common/lib/brand';
+import { PASSWORD_HINT } from '@common/lib/password-validation';
 
 type Props = {
     formData: RegisterData;
@@ -95,11 +96,12 @@ export function RegisterFormFields({
                         </svg>
                         <input
                             id="password"
+                            aria-describedby="password-hint"
                             type={showPassword ? 'text' : 'password'}
                             value={formData.password}
                             onChange={(e) => setFormData({ ...formData, password: e.target.value })}
                             className="form-input"
-                            placeholder="Cualquier valor no vacío"
+                            placeholder="Tu contraseña"
                             disabled={isLoading}
                             autoComplete="new-password"
                         />
@@ -121,8 +123,8 @@ export function RegisterFormFields({
                             )}
                         </button>
                     </div>
-                    <p className="form-hint" style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', marginTop: '0.5rem', lineHeight: 1.4 }}>
-                        Igual que el dashboard: solo se exige que no esté vacía.
+                    <p id="password-hint" className="form-hint">
+                        {PASSWORD_HINT}
                     </p>
                 </div>
 

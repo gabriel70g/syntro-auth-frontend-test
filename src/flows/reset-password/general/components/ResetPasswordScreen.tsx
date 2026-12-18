@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { AuthFlowBrandMark } from '@common/components/AuthFlowBrandMark';
 import { useLinkToken } from '@common/hooks/useLinkToken';
+import { PASSWORD_HINT } from '@common/lib/password-validation';
 import { LoginArtBackground } from '@flows/login/general/components/LoginArtBackground';
 import { useResetPasswordPageController } from '@flows/reset-password/general/hooks/useResetPasswordPageController';
 import '@flows/login/general/login.css';
@@ -25,7 +26,7 @@ export function ResetPasswordScreen({ hasToken }: { hasToken: boolean }) {
                     <AuthFlowBrandMark />
                     <h1 className="login-title">Nueva contraseña</h1>
                     <p className="login-subtitle">
-                        Ejemplo: cualquier contraseña no vacía (igual que registro y dashboard).
+                        Elige la contraseña con la que vas a entrar.
                     </p>
                 </div>
 
@@ -96,15 +97,19 @@ export function ResetPasswordScreen({ hasToken }: { hasToken: boolean }) {
                                 </svg>
                                 <input
                                     id="reset-password"
+                                    aria-describedby="reset-password-hint"
                                     type="password"
                                     value={c.password}
                                     onChange={(e) => c.setPassword(e.target.value)}
                                     className="form-input"
-                                    placeholder="Cualquier valor no vacío"
+                                    placeholder="Tu contraseña nueva"
                                     disabled={c.isLoading}
                                     autoComplete="new-password"
                                 />
                             </div>
+                            <p id="reset-password-hint" className="form-hint">
+                                {PASSWORD_HINT}
+                            </p>
                         </div>
 
                         <div className="form-group">
@@ -126,7 +131,7 @@ export function ResetPasswordScreen({ hasToken }: { hasToken: boolean }) {
                                     value={c.confirmPassword}
                                     onChange={(e) => c.setConfirmPassword(e.target.value)}
                                     className="form-input"
-                                    placeholder="Cualquier valor no vacío"
+                                    placeholder="Repite la contraseña"
                                     disabled={c.isLoading}
                                     autoComplete="new-password"
                                 />
