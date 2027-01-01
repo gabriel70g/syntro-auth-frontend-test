@@ -17,11 +17,6 @@ export async function postRegisterTenant(body: { tenantName: string; email: stri
     return { status: res.status, body: res.body };
 }
 
-export async function getTenantByName(name: string) {
-    const res = await bffFetch(`/api/tenants/by-name/${encodeURIComponent(name)}`, { method: 'GET' });
-    return { status: res.status, body: res.body };
-}
-
 export async function getMyTenant() {
     const res = await authenticatedFetch('/api/tenants/mine', { method: 'GET' });
     return { status: res.status, body: res.body };

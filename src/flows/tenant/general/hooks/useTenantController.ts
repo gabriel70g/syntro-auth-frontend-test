@@ -7,7 +7,6 @@ import { renewSession } from '@common/api/clients/session.http.client';
 import { mapCreateTenantResponse, mapMyTenantResponse } from '@common/api/mappers/tenant.mapper';
 import { mapApiError } from '@common/api/mappers/api-error.mapper';
 import { useSessionClaims } from '@common/hooks/useSessionClaims';
-import { writeActiveTenant } from '@common/lib/storage/tenant.storage';
 
 type State =
     | { readonly kind: 'loading' }
@@ -36,9 +35,7 @@ export function useTenantController() {
 
     const fetchTenant = useCallback(async () => {
         const http = await getMyTenant();
-        const outcome = mapMyTenantResponse(http.status, http.body);
-        if (outcome.kind === 'owned') writeActiveTenant({ id: outcome.tenant.id, name: outcome.tenant.name });
-        return outcome;
+        return mapMyTenantResponse(http.status, http.body);
     }, []);
 
     const load = useCallback(async () => {
@@ -72,7 +69,6 @@ export function useTenantController() {
                     setActionError(outcome.error);
                     return;
                 }
-                writeActiveTenant({ id: outcome.tenantId, name: outcome.tenantName });
                 // El token vigente todavía lleva el tenant anterior.
                 if (outcome.requiresTokenRefresh && !(await renewSession())) {
                     setActionError({ code: 'REFRESH_REQUIRED', message: 'Volvé a iniciar sesión para usar la empresa nueva' });

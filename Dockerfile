@@ -12,9 +12,7 @@ COPY . .
 
 # Build args (Railway los inyecta en el build). NEXT_PUBLIC_* queda en el bundle: nada secreto acá.
 ARG NEXT_PUBLIC_API_URL
-ARG NEXT_PUBLIC_TENANT_ID
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
-    NEXT_PUBLIC_TENANT_ID=$NEXT_PUBLIC_TENANT_ID \
     NEXT_TELEMETRY_DISABLED=1
 
 RUN pnpm lint && pnpm build

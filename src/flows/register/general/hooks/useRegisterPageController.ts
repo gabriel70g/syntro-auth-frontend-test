@@ -7,7 +7,6 @@ import { mapRegisterTenantResponse } from '@common/api/mappers/tenant.mapper';
 import { formatApiError } from '@common/api/mappers/api-error.mapper';
 import { encryptPassword } from '@common/lib/crypto';
 import { validatePassword } from '@common/lib/password-validation';
-import { writeActiveTenant } from '@common/lib/storage/tenant.storage';
 
 const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -57,8 +56,6 @@ export function useRegisterPageController() {
                     return;
                 }
 
-                // El próximo login de este navegador va contra la empresa recién creada.
-                writeActiveTenant({ id: outcome.tenantId, name: outcome.tenantName });
                 setRegisteredTenantName(outcome.tenantName);
                 setSuccess(true);
             } catch {

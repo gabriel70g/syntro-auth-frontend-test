@@ -4,17 +4,8 @@
  * (`src/server/config.ts`) y no entra al bundle.
  */
 
-import { readActiveTenant } from '@common/lib/storage/tenant.storage';
-
-export const DEFAULT_TENANT_ID =
-    (typeof process !== 'undefined' && process.env.NEXT_PUBLIC_TENANT_ID) ||
-    'a0000000-0000-0000-0000-000000000001';
-
 export function getDefaultHeaders(): Record<string, string> {
-    return {
-        'Content-Type': 'application/json',
-        'X-Tenant-Id': readActiveTenant()?.id ?? DEFAULT_TENANT_ID,
-    };
+    return { 'Content-Type': 'application/json' };
 }
 
 export function mergeHeaders(

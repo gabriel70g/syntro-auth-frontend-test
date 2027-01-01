@@ -96,8 +96,8 @@ OAuth `state`, login con y sin 2FA, refresh concurrente, sesión revocada, backe
   decirle al usuario que el merge publica.
 - ❌ NEVER un token (access, refresh, temporal de 2FA, de link, `state` de OAuth) al alcance del JavaScript de la
   página: ni en `sessionStorage`, ni en `localStorage`, ni en el JSON que devuelve el BFF, ni en la URL.
-  ✅ ALWAYS en cookies `__Host-` HttpOnly que escribe `src/server/cookies.ts`. `localStorage` solo guarda la
-  empresa activa, que no es secreta (`tenant.storage.ts`).
+  ✅ ALWAYS en cookies `__Host-` HttpOnly que escribe `src/server/cookies.ts`. El front no guarda nada en
+  `localStorage`.
 - ❌ NEVER llamar al backend desde el navegador. ✅ ALWAYS `/api/*` del mismo origen (`bffFetch` /
   `authenticatedFetch` de `src/common/api/clients/http.helpers.ts`). Un endpoint nuevo del backend no existe para
   el front hasta que se agrega a `src/server/routes.ts` con su `auth`, `capture` e `inject`.
@@ -134,8 +134,9 @@ OAuth `state`, login con y sin 2FA, refresh concurrente, sesión revocada, backe
   `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
   `frame-ancestors 'none'` + `X-Frame-Options: DENY` y `Permissions-Policy`.
 - ❌ NEVER un flujo OAuth sin `state` aleatorio atado al navegador y verificado a la vuelta. ✅ ALWAYS en el
-  servidor: `/api/bff/oauth/start` lo genera y lo guarda en cookie HttpOnly, `/auth/callback` lo compara en
-  tiempo constante y lo consume. `redirect_uri` ❌ NEVER desde el header Host: ✅ ALWAYS `APP_ORIGIN`.
+  servidor: lo genera syntroAuth (`POST /api/auth/oauth/start`), `/api/bff/oauth/start` lo guarda en cookie HttpOnly y
+  `/auth/callback` lo compara en tiempo constante y lo manda a `oauth/login`, donde syntroAuth lo consume.
+  `redirect_uri` ❌ NEVER desde el header Host: ✅ ALWAYS `APP_ORIGIN`.
 - ❌ NEVER dejar un token de un solo uso (reset, verificación de email, baja de 2FA) en la URL. ✅ ALWAYS
   `proxy.ts` lo pasa a cookie y redirige (303) a la URL limpia antes de servir la pantalla.
 - ❌ NEVER un token, un secreto o un email en `console.*` ni en logs del servidor.
@@ -211,9 +212,10 @@ no el dominio público.
 ❌ NEVER armar una redirección de un route handler con `req.nextUrl.origin`. ✅ ALWAYS usar `redirectResponse`
 (`src/server/redirect.ts`): arma la URL absoluta con `APP_ORIGIN` y, si la variable falta, manda una `Location` relativa.
 
-**Excepción: `proxy.ts`.** En el proxy, `req.nextUrl` sí trae el host del pedido. Además, una `Location` relativa armada
-a mano hace que el proxy tire `ERR_INVALID_URL` y responda 500. Verificado con la imagen sin `APP_ORIGIN`: `/tenant` → 500.
-Por eso el proxy usa `NextResponse.redirect` con `appOrigin() ?? req.nextUrl.origin`.
+**Excepción: `proxy.ts`.** Ahí `req.nextUrl` también trae el host interno: el dominio del pedido se lee del header `Host`.
+Además, una `Location` relativa armada a mano hace que el proxy tire `ERR_INVALID_URL` y responda 500. Verificado con la
+imagen sin `APP_ORIGIN`: `/tenant` → 500. Por eso el proxy usa `NextResponse.redirect` con
+`appOrigin() ?? req.nextUrl.origin`: sin `APP_ORIGIN`, Next vuelve relativa esa `Location` y el origen interno no sale.
 
 **La IP del usuario viaja en `X-Forwarded-For`, y solo cuenta por la red privada.** El BFF toma la IP de `X-Real-IP`,
 que pone el borde de Railway, y la manda al backend en `X-Forwarded-For` junto con el navegador en
@@ -222,9 +224,9 @@ El backend acepta esos headers solo si el pedido llega por la red privada (`Clie
 M3). Sin `SYNTROAUTH_API_URL` apuntando a `syntroauth.railway.internal`, el backend ve la IP de salida del BFF para
 todos los usuarios: rate limit compartido y binding atado a esa IP.
 
-**`X-Tenant-Id` sale del navegador.** `getDefaultHeaders()` (`src/common/lib/config.ts`) manda la empresa activa
-de `localStorage` o `DEFAULT_TENANT_ID`; el BFF solo reenvía un UUID válido. El backend da prioridad al tenant del
-token cuando hay sesión (AT-3, hotfix 2).
+**Las pantallas no mandan `X-Tenant-Id`.** Sin sesión, el backend usa la empresa por defecto; con sesión, la del
+token (AT-3, hotfix 2). La excepción son los links del correo que traen empresa: la agrega `src/server/proxy-handler.ts`
+desde la cookie del link. El BFF todavía reenvía el header si llega con un UUID válido: lo usa el E2E.
 
 **Las skills `/sf-*` nacieron para el sitio de SyntropySoft.** Acá no aplican la paridad `en`/`es`
 (no hay i18n) ni lo de SEO/indexación (es una app detrás de login). El resto del método sí.

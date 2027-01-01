@@ -9,9 +9,6 @@ import { getOAuthConfig } from '@common/api/clients/oauth-config.http.client';
 import { mapLoginResponseBodyToResult } from '@common/api/mappers/login-result.mapper';
 import { mapOAuthConfigBodyToProviders } from '@common/api/mappers/oauth-config.mapper';
 import { encryptPassword } from '@common/lib/crypto';
-import { readActiveTenant, writeActiveTenant } from '@common/lib/storage/tenant.storage';
-import { getTenantByName } from '@common/api/clients/tenants.http.client';
-import { mapTenantLookupResponse } from '@common/api/mappers/tenant.mapper';
 import { formatApiError, mapApiError } from '@common/api/mappers/api-error.mapper';
 import { homePathForRole } from '@common/lib/home-path';
 
@@ -23,16 +20,14 @@ const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  */
 export function useLoginPageController(initialError = '') {
     const router = useRouter();
-    const [credentials, setCredentials] = useState<AuthCredentials>({ email: '', password: '', tenantName: '' });
+    const [credentials, setCredentials] = useState<AuthCredentials>({ email: '', password: '' });
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState(initialError);
     const [showPassword, setShowPassword] = useState(false);
     const [oauthProviders, setOauthProviders] = useState<Record<string, OAuthProviderView>>({});
 
     useEffect(() => {
-        const active = readActiveTenant();
         void (async () => {
-            if (active) setCredentials((c) => ({ ...c, tenantName: active.name }));
             const { ok, body } = await getOAuthConfig();
             if (ok) setOauthProviders(mapOAuthConfigBodyToProviders(body));
         })();
@@ -44,10 +39,8 @@ export function useLoginPageController(initialError = '') {
             setError(`OAuth con ${provider} no está disponible`);
             return;
         }
-        // El servidor genera el `state`, lo ata a este navegador y redirige al proveedor.
+        // El servidor pide el `state` a SyntroAuth, lo ata a este navegador y redirige al proveedor.
         const params = new URLSearchParams({ provider: provider.toLowerCase() });
-        const tenant = readActiveTenant();
-        if (tenant) params.set('tenant', tenant.id);
         // Navegación completa: es un route handler que redirige al proveedor, no una página.
         window.location.assign(new URL(`/api/bff/oauth/start?${params.toString()}`, window.location.origin));
     }, [oauthProviders]);
@@ -67,20 +60,6 @@ export function useLoginPageController(initialError = '') {
 
             setIsLoading(true);
             try {
-                // syntroAuth busca al usuario dentro del tenant del header: resolverlo primero.
-                const tenantName = credentials.tenantName.trim();
-                if (!tenantName) {
-                    writeActiveTenant(null);
-                } else if (readActiveTenant()?.name !== tenantName) {
-                    const lookup = await getTenantByName(tenantName);
-                    const tenant = mapTenantLookupResponse(lookup.status, lookup.body);
-                    if (tenant.kind === 'error') {
-                        setError(formatApiError(tenant.error));
-                        return;
-                    }
-                    writeActiveTenant({ id: tenant.id, name: tenant.name });
-                }
-
                 const encrypted = await encryptPassword(credentials.password);
                 const { ok, body } = await postAuthLogin({
                     email: credentials.email,

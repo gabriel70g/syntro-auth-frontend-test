@@ -51,11 +51,10 @@ export async function callBackend(
     }
 }
 
+/** null = sin cuerpo, no es JSON o la conexión se cortó a mitad de la respuesta. */
 export async function readJson(res: Response): Promise<unknown> {
-    const text = await res.text();
-    if (!text) return null;
     try {
-        return JSON.parse(text);
+        return JSON.parse(await res.text());
     } catch {
         return null;
     }

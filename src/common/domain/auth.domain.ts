@@ -5,8 +5,6 @@
 export interface AuthCredentials {
     readonly email: string;
     readonly password: string;
-    /** Nombre de la empresa (tenant). Vacío = tenant default. */
-    readonly tenantName: string;
 }
 
 export interface RegisterData {

@@ -34,10 +34,6 @@ export function appOrigin(): string | null {
     return process.env.NODE_ENV === 'production' ? null : 'http://localhost:3000';
 }
 
-export function defaultTenantId(): string {
-    return process.env.NEXT_PUBLIC_TENANT_ID || 'a0000000-0000-0000-0000-000000000001';
-}
-
 export function uuidOrNull(value: string | null | undefined): string | null {
     return value && UUID.test(value) ? value : null;
 }

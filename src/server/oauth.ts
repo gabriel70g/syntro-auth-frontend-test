@@ -1,44 +1,47 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { timingSafeEqual } from 'node:crypto';
+import { isRecord } from '@server/envelope';
 
 /**
- * Why: OAuth completo del lado del servidor. El `state` es aleatorio, viaja en una cookie HttpOnly atada a este
- * navegador y se compara a la vuelta; el `code` nunca pasa por JavaScript de la página.
+ * Why: OAuth completo del lado del servidor. SyntroAuth arma el flujo (`state`, `nonce`, PKCE); el `state` viaja en una
+ * cookie HttpOnly atada a este navegador y se compara a la vuelta. El `code` nunca pasa por JavaScript de la página.
  */
 
-const PROVIDERS = {
-    google: { authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth', scope: 'openid email profile' },
-} as const;
+const AUTHORIZE_ORIGINS = { google: 'https://accounts.google.com' } as const;
 
-export type OAuthProvider = keyof typeof PROVIDERS;
+export type OAuthProvider = keyof typeof AUTHORIZE_ORIGINS;
 
 export interface OAuthStateCookie {
     readonly provider: OAuthProvider;
     readonly state: string;
-    readonly tenantId: string | null;
 }
 
 export function isOAuthProvider(value: string | null | undefined): value is OAuthProvider {
-    return !!value && Object.prototype.hasOwnProperty.call(PROVIDERS, value);
-}
-
-export function newOAuthState(): string {
-    return randomBytes(32).toString('base64url');
+    return !!value && Object.prototype.hasOwnProperty.call(AUTHORIZE_ORIGINS, value);
 }
 
 export function callbackUrl(origin: string): string {
     return `${origin}/auth/callback`;
 }
 
-export function buildAuthorizeUrl(provider: OAuthProvider, clientId: string, redirectUri: string, state: string): string {
-    const url = new URL(PROVIDERS[provider].authorizeUrl);
-    url.searchParams.set('client_id', clientId);
-    url.searchParams.set('redirect_uri', redirectUri);
-    url.searchParams.set('response_type', 'code');
-    url.searchParams.set('scope', PROVIDERS[provider].scope);
-    url.searchParams.set('state', state);
-    url.searchParams.set('access_type', 'offline');
-    url.searchParams.set('prompt', 'select_account');
-    return url.toString();
+/** Respuesta de `oauth/start` → adónde redirigir y qué `state` guardar. null si falta algo o la URL no es del proveedor. */
+export function authorizationFrom(provider: OAuthProvider, body: unknown): { url: string; state: string } | null {
+    if (!isRecord(body) || !isRecord(body.data)) return null;
+    const { authorizationUrl: url, state } = body.data;
+    if (typeof url !== 'string' || typeof state !== 'string' || !state) return null;
+    if (!URL.canParse(url) || new URL(url).origin !== AUTHORIZE_ORIGINS[provider]) return null;
+    return { url, state };
+}
+
+export function backendErrorCode(body: unknown): string | null {
+    return isRecord(body) && isRecord(body.error) && typeof body.error.code === 'string' ? body.error.code : null;
+}
+
+/** Clave de `oauth-errors.data.ts` para un rechazo de SyntroAuth. `status` o `body` null = no respondió o se cortó. */
+export function oauthErrorFor(status: number | null, body: unknown): string {
+    if (status === null || body === null || status === 429 || status >= 500) return 'oauth_unavailable';
+    if (status === 400) return 'oauth_config';
+    if (status === 401 && backendErrorCode(body) === 'OAUTH_STATE_INVALID') return 'oauth_state';
+    return 'oauth';
 }
 
 export function encodeOAuthState(value: OAuthStateCookie): string {
@@ -50,7 +53,7 @@ export function decodeOAuthState(value: string | undefined): OAuthStateCookie | 
     try {
         const parsed = JSON.parse(Buffer.from(value, 'base64url').toString('utf8')) as Partial<OAuthStateCookie>;
         if (!isOAuthProvider(parsed.provider) || typeof parsed.state !== 'string' || !parsed.state) return null;
-        return { provider: parsed.provider, state: parsed.state, tenantId: typeof parsed.tenantId === 'string' ? parsed.tenantId : null };
+        return { provider: parsed.provider, state: parsed.state };
     } catch {
         return null;
     }

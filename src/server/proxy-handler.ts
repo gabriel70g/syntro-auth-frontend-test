@@ -39,6 +39,10 @@ function mfaExpired(): NextResponse {
     return bffError(401, 'MFA_SESSION_EXPIRED', 'El paso de verificación venció. Volvé a iniciar sesión.');
 }
 
+function backendUnavailable(): NextResponse {
+    return bffError(502, 'BACKEND_UNAVAILABLE', 'El servicio de autenticación no responde. Probá de nuevo en unos segundos.');
+}
+
 function withJsonField(body: string | null, field: string, value: string): string | null {
     let parsed: unknown = {};
     if (body) {
@@ -130,7 +134,7 @@ async function toBrowserResponse(backendRes: Response, rule: RouteRule, rotated:
         tokens = stripped.tokens;
         const body = withSessionInfo(stripped.body, rule.capture === 'none' ? null : tokens.access);
         res = body === null
-            ? new NextResponse(null, { status: backendRes.status, headers })
+            ? backendUnavailable()
             : NextResponse.json(body, { status: backendRes.status, headers });
     } else {
         // Binario (kit de integración) o texto (clave pública PEM): pasa tal cual.
@@ -187,7 +191,7 @@ export async function proxyToBackend(req: NextRequest, backendPath: string, rule
     }
 
     if (!backendRes) {
-        return bffError(502, 'BACKEND_UNAVAILABLE', 'El servicio de autenticación no responde. Probá de nuevo en unos segundos.');
+        return backendUnavailable();
     }
     return toBrowserResponse(backendRes, rule, rotated);
 }

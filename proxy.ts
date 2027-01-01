@@ -54,11 +54,26 @@ function contentSecurityPolicy(nonce: string): string {
 }
 
 /**
- * Acá `req.nextUrl` trae el host del pedido (verificado en producción), así que sirve de fallback sin `APP_ORIGIN`.
+ * Sin `APP_ORIGIN` se usa `req.nextUrl.origin`, que es el origen interno: no sale, porque Next vuelve relativa una
+ * `Location` de ese mismo origen.
  * No usar `redirectResponse`: con una `Location` relativa el proxy tira `ERR_INVALID_URL` y responde 500.
  */
 function redirectTo(req: NextRequest, pathname: string, status: 303 | 307): NextResponse {
     return withSecurityHeaders(NextResponse.redirect(new URL(pathname, appOrigin() ?? req.nextUrl.origin), status));
+}
+
+/** El mismo pedido en `APP_ORIGIN` si llegó por otro dominio de Railway; null si no hay que redirigir. */
+function canonicalUrl(req: NextRequest): URL | null {
+    const origin = appOrigin();
+    // `nextUrl.hostname` es el host interno del contenedor, no el del pedido.
+    const host = req.headers.get('host') ?? '';
+    if (req.method !== 'GET' || !origin || !host.endsWith('.up.railway.app')) return null;
+    const target = new URL(origin);
+    if (host === target.host) return null;
+    // Asignar, no `new URL(pathname, origin)`: con `//evil.example` ese cambia de sitio.
+    target.pathname = req.nextUrl.pathname;
+    target.search = req.nextUrl.search;
+    return target;
 }
 
 export function proxy(request: NextRequest) {
@@ -67,6 +82,9 @@ export function proxy(request: NextRequest) {
     if (pathname.startsWith('/api/') || pathname === '/auth/callback' || pathname === '/health') {
         return withSecurityHeaders(NextResponse.next());
     }
+
+    const canonical = canonicalUrl(request);
+    if (canonical) return withSecurityHeaders(NextResponse.redirect(canonical, 307));
 
     const linkKind = Object.hasOwn(LINK_PAGES, pathname) ? LINK_PAGES[pathname] : undefined;
     if (linkKind && searchParams.has('token')) {

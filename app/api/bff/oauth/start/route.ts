@@ -1,31 +1,21 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { callBackend, clientHeaders, readJson } from '@server/backend';
-import { appOrigin, uuidOrNull } from '@server/config';
+import { appOrigin } from '@server/config';
 import { COOKIE, TTL_SECONDS, setCookie } from '@server/cookies';
-import { isRecord } from '@server/envelope';
 import { redirectResponse } from '@server/redirect';
 import {
-    buildAuthorizeUrl,
+    authorizationFrom,
+    backendErrorCode,
     callbackUrl,
     encodeOAuthState,
     isOAuthProvider,
-    newOAuthState,
-    type OAuthProvider,
+    oauthErrorFor,
 } from '@server/oauth';
 
 /**
- * Why: inicio de OAuth. Genera el `state`, lo ata a este navegador con una cookie HttpOnly y redirige al
- * proveedor. El `redirect_uri` sale de `APP_ORIGIN`, nunca del header Host.
+ * Why: inicio de OAuth. SyntroAuth arma el flujo; acá su `state` se ata a este navegador con una cookie HttpOnly y se
+ * redirige al proveedor. El `redirect_uri` sale de `APP_ORIGIN`, nunca del header Host.
  */
-
-function clientIdFrom(body: unknown, provider: OAuthProvider): string | null {
-    if (!isRecord(body) || !isRecord(body.data) || !isRecord(body.data.providers)) return null;
-    const config = body.data.providers[provider];
-    return isRecord(config) && config.enabled === true && typeof config.clientId === 'string' && config.clientId
-        ? config.clientId
-        : null;
-}
-
 export async function GET(req: NextRequest) {
     const origin = appOrigin();
     const toLogin = (code: string) => redirectResponse(`/login?error=${code}`, 303);
@@ -33,17 +23,20 @@ export async function GET(req: NextRequest) {
     const provider = req.nextUrl.searchParams.get('provider')?.toLowerCase() ?? null;
     if (!origin || !isOAuthProvider(provider)) return toLogin('oauth_config');
 
-    const configRes = await callBackend('/api/auth/oauth/config', { method: 'GET', headers: clientHeaders(req) });
-    const clientId = configRes?.ok ? clientIdFrom(await readJson(configRes), provider) : null;
-    if (!clientId) return toLogin('oauth_config');
+    const backendRes = await callBackend('/api/auth/oauth/start', {
+        method: 'POST',
+        headers: { ...clientHeaders(req), 'content-type': 'application/json' },
+        body: JSON.stringify({ provider, redirectUri: callbackUrl(origin) }),
+    });
+    const body = backendRes && (await readJson(backendRes));
+    const authorization = backendRes?.ok ? authorizationFrom(provider, body) : null;
+    if (!authorization) {
+        const status = backendRes?.status ?? null;
+        console.warn('oauth/start', status, backendErrorCode(body));
+        return toLogin(oauthErrorFor(status, body));
+    }
 
-    const state = newOAuthState();
-    const res = NextResponse.redirect(buildAuthorizeUrl(provider, clientId, callbackUrl(origin), state), 303);
-    setCookie(
-        res,
-        COOKIE.oauth,
-        encodeOAuthState({ provider, state, tenantId: uuidOrNull(req.nextUrl.searchParams.get('tenant')) }),
-        TTL_SECONDS.oauth,
-    );
+    const res = NextResponse.redirect(authorization.url, 303);
+    setCookie(res, COOKIE.oauth, encodeOAuthState({ provider, state: authorization.state }), TTL_SECONDS.oauth);
     return res;
 }
