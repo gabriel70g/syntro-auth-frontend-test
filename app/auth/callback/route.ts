@@ -2,11 +2,11 @@ import type { NextRequest } from 'next/server';
 import { redirectResponse } from '@server/redirect';
 import { homePathForRole } from '@common/lib/home-path';
 import { callBackend, clientHeaders, readJson, refreshFromSetCookie } from '@server/backend';
-import { appOrigin, defaultTenantId } from '@server/config';
+import { appOrigin } from '@server/config';
 import { COOKIE, TTL_SECONDS, clearCookie, setCookie, writeSession } from '@server/cookies';
 import { isRecord, stripTokens } from '@server/envelope';
 import { roleOf } from '@server/jwt-claims';
-import { callbackUrl, decodeOAuthState, statesMatch } from '@server/oauth';
+import { backendErrorCode, callbackUrl, decodeOAuthState, oauthErrorFor, statesMatch } from '@server/oauth';
 
 /**
  * Why: vuelta del proveedor OAuth, resuelta entera en el servidor. Rechaza el callback si el `state` no es el que
@@ -32,17 +32,16 @@ export async function GET(req: NextRequest) {
 
     const backendRes = await callBackend('/api/auth/oauth/login', {
         method: 'POST',
-        headers: {
-            ...clientHeaders(req),
-            'content-type': 'application/json',
-            'x-tenant-id': saved.tenantId ?? defaultTenantId(),
-        },
-        body: JSON.stringify({ provider: saved.provider, code, redirectUri: callbackUrl(origin) }),
+        headers: { ...clientHeaders(req), 'content-type': 'application/json' },
+        body: JSON.stringify({ provider: saved.provider, code, state, redirectUri: callbackUrl(origin) }),
     });
-    if (!backendRes) return redirect('/login?error=oauth_unavailable');
-
-    const { body, tokens } = stripTokens(await readJson(backendRes));
-    if (!backendRes.ok) return redirect('/login?error=oauth');
+    const { body, tokens } = stripTokens(backendRes && (await readJson(backendRes)));
+    if (!backendRes?.ok) {
+        const status = backendRes?.status ?? null;
+        const errorCode = backendErrorCode(body);
+        console.warn('oauth/login', status, errorCode);
+        return redirect(`/login?error=${oauthErrorFor(status, errorCode)}`);
+    }
 
     if (tokens.tempToken) {
         const setupRequired = isRecord(body) && isRecord(body.data) && body.data.message === 'SETUP_REQUIRED';

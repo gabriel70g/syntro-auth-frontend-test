@@ -43,6 +43,14 @@ docker run -d --name "$FC" --network "$NET" -p 3000:8080 \
 for _ in $(seq 1 30); do [ "$(status "$F/health")" = 200 ] && break; sleep 1; done
 check "health del front" 200 "$(status "$F/health")"
 
+say "Dirección de Railway: redirige a APP_ORIGIN"
+RAILWAY='Host: front-e2e.up.railway.app'
+check "/login → 307 al mismo camino y consulta en APP_ORIGIN" "307 http://localhost:3000/login?error=oauth" \
+  "$(curl -s -o /dev/null -w '%{http_code} ' -D "$W/rw.h" -H "$RAILWAY" "$F/login?error=oauth")$(hdr Location < "$W/rw.h")"
+check "/health → 200" 200 "$(status -H "$RAILWAY" "$F/health")"
+check "//evil.example no sale del sitio" yes \
+  "$(curl -s -o /dev/null --path-as-is -w '%{redirect_url}' -H "$RAILWAY" "$F//evil.example" | grep -q '^http://localhost:3000/' && echo yes || echo no)"
+
 say "Headers de seguridad y CSP con nonce"
 curl -s -D "$W/login.h" "$F/login" -o "$W/login.html"
 CSP=$(hdr Content-Security-Policy < "$W/login.h")
@@ -60,6 +68,7 @@ TOTAL_SCRIPTS=$(grep -o '<script' "$W/login.html" | wc -l | tr -d ' ')
 NONCED=$(grep -o "<script[^>]*nonce=\"$NONCE\"" "$W/login.html" | wc -l | tr -d ' ')
 check "todos los <script> ($TOTAL_SCRIPTS) llevan el nonce del pedido" "$TOTAL_SCRIPTS" "$NONCED"
 NONCE2=$(curl -sI "$F/login" | hdr Content-Security-Policy | sed -E "s/.*'nonce-([^']+)'.*/\1/")
+check "/login sin el campo Empresa" 0 "$(grep -c 'id="tenantName"' "$W/login.html")"
 check "nonce distinto por pedido" yes "$([ "$NONCE" != "$NONCE2" ] && echo yes || echo no)"
 check "headers también en /api" DENY "$(curl -s -D - -o /dev/null "$F/api/auth/oauth/config" | hdr X-Frame-Options)"
 
@@ -94,6 +103,8 @@ curl -s -D "$W/oa.h" -o /dev/null -H 'Host: evil.example' "$F/api/bff/oauth/star
 LOC=$(hdr Location < "$W/oa.h")
 check "start redirige a Google" yes "$(echo "$LOC" | grep -q '^https://accounts.google.com/' && echo yes || echo no)"
 check "redirect_uri desde APP_ORIGIN aunque Host sea falso" yes "$(echo "$LOC" | grep -q 'redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fauth%2Fcallback' && echo yes || echo no)"
+check "start lleva state, nonce y code_challenge" "state nonce code_challenge" \
+  "$(for k in state nonce code_challenge; do echo "$LOC" | grep -qE "[?&]$k=[^&]+" && echo "$k"; done | xargs)"
 STATE=$(echo "$LOC" | sed -E 's/.*[?&]state=([^&]+).*/\1/')
 check "state aleatorio de 43 chars" 43 "${#STATE}"
 check "cookie de state HttpOnly" yes "$(grep -i '^set-cookie: __Host-sa_oauth=' "$W/oa.h" | grep -qi httponly && echo yes || echo no)"
@@ -104,8 +115,11 @@ check "callback sin cookie de state → oauth_state" "303 http://localhost:3000/
   "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$F/auth/callback?code=abc&state=$STATE")"
 check "callback con error del proveedor → oauth" "303 http://localhost:3000/login?error=oauth" \
   "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -b "__Host-sa_oauth=$SC" "$F/auth/callback?error=access_denied&state=$STATE")"
+# El Google simulado del backend decodifica el code como JSON en base64url y se cae si no lo es: e30 es "{}".
 check "callback con state correcto pero code falso → oauth (el backend rechaza)" "303 http://localhost:3000/login?error=oauth" \
-  "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -b "__Host-sa_oauth=$SC" "$F/auth/callback?code=fake-code&state=$STATE")"
+  "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -b "__Host-sa_oauth=$SC" "$F/auth/callback?code=e30&state=$STATE")"
+check "repetir la vuelta con el mismo state y la misma cookie → oauth_state" "303 http://localhost:3000/login?error=oauth_state" \
+  "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -b "__Host-sa_oauth=$SC" "$F/auth/callback?code=e30&state=$STATE")"
 
 say "Login con password por el BFF"
 EMAIL="bff-$(date +%s)@e2e.test"
@@ -121,6 +135,13 @@ check "GET /api/tenants/mine con sesión" 200 "$(status -b "$JAR" -H "X-Tenant-I
 SESSION=$(curl -s -b "$JAR" "$F/api/bff/session")
 check "session devuelve claims sin token" "yes 0" "$(echo "$SESSION" | python3 -c 'import sys,json;d=json.load(sys.stdin)["data"];print("yes" if d.get("sub") else "no",end=" ")')$(echo "$SESSION" | grep -c eyJ)"
 check "con sesión /tenant → 200" 200 "$(status -b "$JAR" "$F/tenant")"
+
+say "Login con password sin empresa: syntroAuth usa la de por defecto"
+DEF_EMAIL="def-$(date +%s)@e2e.test"
+register "DefCo$(date +%s)" "$DEF_EMAIL" >/dev/null; verify_all
+sql "UPDATE syntro_auth.users SET tenant_id='a0000000-0000-0000-0000-000000000001' WHERE normalized_email='$DEF_EMAIL'" >/dev/null
+check "login sin X-Tenant-Id → authenticated" True "$(curl -s -X POST "$F/api/auth/login" -H "$J" -H "$ORIGIN" -H "$SAME" \
+  -d "{\"email\":\"$DEF_EMAIL\",\"password\":\"$(enc "$E2E_PASSWORD")\"}" | field '["data"].get("authenticated")')"
 
 say "IP y navegador del usuario hasta el backend (M3)"
 IP_EMAIL="ip-$(date +%s)@e2e.test"

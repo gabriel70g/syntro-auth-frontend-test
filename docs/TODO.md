@@ -73,6 +73,9 @@
 
 ## Hecho
 
+- 2026-12-31 — **Login con Google y front sin empresa** (`docs/ANALISIS_LOGIN_GOOGLE_Y_EMPRESA_FIJA_2026-12-31.md`).
+  Google empieza por `oauth/start` de syntroAuth y la vuelta manda su `state`. El front no pide ni manda la empresa.
+  El dominio de Railway redirige a `APP_ORIGIN`.
 - 2026-12-18 — **Mínimo de 12 caracteres a la vista.** Registro, reset e invitación lo muestran debajo del campo y lo
   validan antes de enviar. Hasta ahora solo se enteraba quien enviaba una corta y recibía `WEAK_PASSWORD`; el copy
   decía «cualquier valor no vacío», que dejó de ser cierto cuando el backend sumó su política.

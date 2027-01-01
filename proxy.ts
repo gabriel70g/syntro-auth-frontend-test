@@ -61,12 +61,29 @@ function redirectTo(req: NextRequest, pathname: string, status: 303 | 307): Next
     return withSecurityHeaders(NextResponse.redirect(new URL(pathname, appOrigin() ?? req.nextUrl.origin), status));
 }
 
+/** El mismo pedido en `APP_ORIGIN` si llegó por otro dominio de Railway; null si no hay que redirigir. */
+function canonicalUrl(req: NextRequest): URL | null {
+    const origin = appOrigin();
+    // `nextUrl.hostname` es el host interno del contenedor, no el del pedido.
+    const host = req.headers.get('host') ?? '';
+    if (req.method !== 'GET' || !origin || !host.endsWith('.up.railway.app')) return null;
+    const target = new URL(origin);
+    if (host === target.host) return null;
+    // Asignar, no `new URL(pathname, origin)`: con `//evil.example` ese cambia de sitio.
+    target.pathname = req.nextUrl.pathname;
+    target.search = req.nextUrl.search;
+    return target;
+}
+
 export function proxy(request: NextRequest) {
     const { pathname, searchParams } = request.nextUrl;
 
     if (pathname.startsWith('/api/') || pathname === '/auth/callback' || pathname === '/health') {
         return withSecurityHeaders(NextResponse.next());
     }
+
+    const canonical = canonicalUrl(request);
+    if (canonical) return withSecurityHeaders(NextResponse.redirect(canonical, 307));
 
     const linkKind = Object.hasOwn(LINK_PAGES, pathname) ? LINK_PAGES[pathname] : undefined;
     if (linkKind && searchParams.has('token')) {

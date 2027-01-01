@@ -2,7 +2,6 @@ import type {
     CreateTenantOutcome,
     MyTenantOutcome,
     RegisterTenantOutcome,
-    TenantLookupOutcome,
 } from '@common/domain/tenant.domain';
 import { mapApiError } from '@common/api/mappers/api-error.mapper';
 import { isRecord } from '@common/api/mappers/json-guards';
@@ -47,12 +46,4 @@ export function mapCreateTenantResponse(status: number, body: unknown): CreateTe
         return { kind: 'created', tenantId: data.id, tenantName: data.name, requiresTokenRefresh: data.requiresTokenRefresh === true };
     }
     return { kind: 'error', error: mapApiError(status, body, 'No se pudo crear el tenant') };
-}
-
-export function mapTenantLookupResponse(status: number, body: unknown): TenantLookupOutcome {
-    const data = dataOf(body);
-    if (status === 200 && data && str(data.id) && str(data.name)) {
-        return { kind: 'found', id: data.id, name: data.name };
-    }
-    return { kind: 'error', error: mapApiError(status, body, 'Empresa no encontrada') };
 }

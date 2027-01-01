@@ -47,7 +47,6 @@ const RULES: readonly RouteRule[] = [
     rule('POST', '/api/auth/step-up/verify', 'session', { capture: 'access' }),
 
     rule('POST', '/api/tenants/register', 'none'),
-    rule('GET', '/api/tenants/by-name/:id', 'none'),
     rule('GET', '/api/tenants/mine', 'session'),
     rule('POST', '/api/tenants', 'session'),
     rule('GET', '/api/tenants/:id/integration-kit', 'session'),

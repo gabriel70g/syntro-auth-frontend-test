@@ -41,18 +41,16 @@ solo cambia la piel y "listo" cierra + recarga la grilla.
 Este proyecto está **preparado para Railway** por defecto. Las URLs se configuran automáticamente:
 
 - **API Backend**: `NEXT_PUBLIC_API_URL` (default: `https://syntroauth-production.up.railway.app`)
-- **Redirect URI OAuth**: `NEXT_PUBLIC_REDIRECT_URI` (default: usa `window.location.origin`)
-- **Tenant ID**: `NEXT_PUBLIC_TENANT_ID` (default: tenant de fábrica `a0000000-0000-0000-0000-000000000001`)
+- **Origen público del front**: `APP_ORIGIN` (obligatoria). De acá sale el `redirect_uri` de OAuth, y los pedidos que llegan por otro dominio `.up.railway.app` se redirigen a este origen.
 
 ### Variables de Entorno (Railway)
 
 ```bash
 NEXT_PUBLIC_API_URL=https://syntroauth-production.up.railway.app
-NEXT_PUBLIC_REDIRECT_URI=https://tu-frontend.up.railway.app
-NEXT_PUBLIC_TENANT_ID=a0000000-0000-0000-0000-000000000001
+APP_ORIGIN=https://cuenta.syntropysoft.com
 ```
 
-**IMPORTANTE**: `NEXT_PUBLIC_TENANT_ID` es requerido para OAuth y multi-tenant. Sin este header, el backend no sabe a qué tenant asignar usuarios de OAuth.
+**Sin empresa**: el front no pide ni manda la empresa; SyntroAuth usa la de por defecto. Por acá solo entran las cuentas de esa empresa: quien se registra con «Registrate» o «Crear empresa» queda en otra y no puede volver a entrar. La excepción son los links del correo que traen su empresa (invitación y verificación).
 
 ### Desarrollo Local (solo si es necesario)
 
@@ -60,8 +58,7 @@ Si necesitás probar localmente, configura:
 
 ```bash
 NEXT_PUBLIC_API_URL=http://localhost:5018
-NEXT_PUBLIC_REDIRECT_URI=http://localhost:3000
-NEXT_PUBLIC_TENANT_ID=a0000000-0000-0000-0000-000000000001
+APP_ORIGIN=http://localhost:3000
 ```
 
 ## 📚 Guía de Integración Paso a Paso
@@ -122,20 +119,13 @@ const encryptedPassword = await encryptPassword(password);
 
 ### Paso 2: OAuth (Google, Apple, etc.)
 
-**Archivos:** `app/auth/callback/page.tsx`, `src/flows/oauth-callback/general/`, `src/common/lib/oauth.ts`
+**Archivos:** `app/api/bff/oauth/start/route.ts`, `app/auth/callback/route.ts`, `src/server/oauth.ts`
 
 **Flujo:**
 1. Usuario hace clic en "Continuar con Google"
-2. Redirige a Google OAuth
-3. Google redirige a `/auth/callback?code=...`
-4. Frontend intercambia código por tokens
-
-**Código clave:**
-```typescript
-// Iniciar OAuth: construir URL con `@common/lib/oauth` y redirigir (ver flujo login)
-
-// En callback: `postOAuthLogin` + mapper (ver `src/flows/oauth-callback/general/`)
-```
+2. El servidor del front llama a `POST /api/auth/oauth/start` con `{ provider, redirectUri }`, guarda el `state` en una cookie HttpOnly y redirige a la `authorizationUrl` que devuelve SyntroAuth
+3. Google redirige a `/auth/callback?code=...&state=...`
+4. El servidor compara el `state` con la cookie y llama a `POST /api/auth/oauth/login` con `{ provider, code, state, redirectUri }`
 
 ### Paso 3: Manejo de Tokens
 
@@ -175,7 +165,7 @@ Este proyecto sigue principios **SOLID** y **Programación Funcional**:
 1. Conecta tu repo a Railway
 2. Configura variables de entorno:
    - `NEXT_PUBLIC_API_URL`: URL del backend SyntroAuth
-   - `NEXT_PUBLIC_REDIRECT_URI`: URL de tu frontend (para OAuth callbacks)
+   - `APP_ORIGIN`: origen público de tu frontend
 3. Railway detecta Next.js automáticamente
 4. Deploy y listo
 
