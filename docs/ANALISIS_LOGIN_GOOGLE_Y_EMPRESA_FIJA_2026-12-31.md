@@ -1,417 +1,144 @@
-# Análisis: login con Google, empresa fija y dirección única
+# Análisis: login con Google y sin empresa
 
-> 2026-12-31. Sólo análisis: no hay código en esta rama. Front leído en `origin/main` (`0685a1d`). syntroAuth leído en
-> `develop` (`5471017`), con los mismos archivos que `main` (`ccdff64`), que es lo publicado.
-> Las rutas que empiezan con `SyntroAuth.` son de `syntroAuth/src/`. «Empresa» es lo que syntroAuth llama *tenant*.
+> 2026-12-31. Sólo análisis, sin código. Este front es **de prueba**: el objetivo es el cambio mínimo para probar syntroAuth
+> desde `https://cuenta.syntropysoft.com`. Front leído en `0685a1d`; syntroAuth, en `develop` (`5471017`), con los mismos
+> archivos que lo publicado (`ccdff64`).
 
-## 1. Resumen
+**Decidido por Gabriel (2026-12-31): el front va sin empresa.** No la pide ni la manda; la resuelve syntroAuth.
 
-| # | Problema | Causa | Arreglo |
-|---|---|---|---|
-| 1 | Google no anda | El front arma solo la URL de Google y no manda `state` a syntroAuth, que lo exige | Empezar por `POST /api/auth/oauth/start` y devolver su `state` en `oauth/login` |
-| 2 | El campo Empresa da error | Busca el id en `by-name`, una ruta que ya no existe | La empresa sale de la configuración del servidor; se va el campo |
-| 3 | Por la dirección vieja, Google da `oauth_state` | La cookie queda en un dominio y Google vuelve al otro | Mandar las páginas de la dirección vieja a `APP_ORIGIN` |
+Entra en **un solo PR**, que deja el front con menos código. No toca syntroAuth ni el contrato del token.
 
-**Hay que decidir antes de publicar:**
+## 1. Google
 
-- **Con la empresa fija, el dueño de cualquier otra empresa deja de poder entrar por acá.** Eso incluye a quien se
-  registre o cree su empresa desde este mismo front (§4.3).
-- **Al arreglar Google, cualquier persona con cuenta de Google puede crearse una cuenta en la empresa fija,** salvo que esa
-  empresa sea «sólo por invitación». La de fábrica nace abierta y la API no permite cambiarlo (§4.4).
+**Hoy.** `app/api/bff/oauth/start/route.ts:36-48` arma solo la URL de Google con un `state` propio.
+`app/auth/callback/route.ts:40` manda `provider`, `code` y `redirectUri`, sin `state`. syntroAuth contesta
+`400 VALIDATION_ERROR` y la persona ve el error genérico.
 
-## 2. Google
+**Lo que pide syntroAuth** (`OAuthEndpoints.cs:95-252`, `OAuthFlowService.cs:32-87`):
 
-### 2.1 Cómo está hoy
-
-| Paso | Dónde | Qué hace |
+| Llamada | Se manda | Vuelve |
 |---|---|---|
-| Botón | `src/flows/login/general/hooks/useLoginPageController.ts:41-53` | Navega a `/api/bff/oauth/start?provider=google`, con `&tenant=` si hay una empresa guardada en el navegador |
-| Empezar | `app/api/bff/oauth/start/route.ts:36-48` | Pide `oauth/config`, inventa un `state` y arma la URL. Nunca llama a `oauth/start` |
-| URL | `src/server/oauth.ts:32-42` | Sin `nonce` ni PKCE, y con `access_type=offline`, que ya no hace falta (ficha E19) |
-| Cookie | `src/server/oauth.ts:14-18`, `src/server/cookies.ts:16,24` | `__Host-sa_oauth`: `provider`, `state` propio y `tenantId` o `null`. Dura 10 minutos |
-| Vuelta | `app/auth/callback/route.ts:33-41` | Compara el `state` con la cookie y manda sólo `provider`, `code` y `redirectUri` |
-| Error | `app/auth/callback/route.ts:45` | Todo rechazo termina en `error=oauth`, sin dejar nada en el log |
+| `POST /api/auth/oauth/start` | `{ provider, redirectUri }` | `data: { authorizationUrl, state, expiresAt }` |
+| `POST /api/auth/oauth/login` | `{ provider, code, state, redirectUri }` | La sesión, o `mfa_required` |
 
-syntroAuth valida que el `state` venga (`SyntroAuth.Application/Validation/OAuthLoginRequestValidator.cs`) y contesta
-`400 VALIDATION_ERROR` antes de hablar con Google. Por eso hoy falla siempre.
+El `state` dura 10 minutos y sirve una sola vez, coincida o no. La empresa y el `redirectUri` tienen que ser idénticos en las dos
+llamadas.
 
-**El E2E no lo detecta.** `scripts/e2e/bff.sh:107` manda un código falso y espera `error=oauth`. Ese resultado sale igual
-por el 400, así que está verde con Google roto.
+**Cambio:**
 
-### 2.2 El contrato de syntroAuth
+1. `start` llama a syntroAuth, comprueba que la URL sea de `https://accounts.google.com`, guarda la cookie y redirige.
+2. La cookie `__Host-sa_oauth` guarda `provider` y el `state` **de syntroAuth**. La vuelta lo compara, como hoy, y lo manda.
+3. **Ninguna de las dos manda empresa,** así que syntroAuth resuelve la misma en ambas. Las dos arman el `redirectUri` con
+   `callbackUrl(APP_ORIGIN)`.
+4. Se borran `newOAuthState` y `buildAuthorizeUrl` de `src/server/oauth.ts`, el `tenantId` de la cookie y el parámetro `tenant`.
 
-**Empezar: `POST /api/auth/oauth/start`** (`SyntroAuth.Api/Endpoints/OAuthEndpoints.cs:216-252`), anónimo.
+**Errores.** Alcanzan los cuatro mensajes que ya existen (`oauth-errors.data.ts`). Una función pura elige cuál:
 
-```
-X-Tenant-Id: <empresa>
-{ "provider": "google", "redirectUri": "https://cuenta.syntropysoft.com/auth/callback" }
-
-200 { "success": true, "statusCode": 200,
-      "data": { "authorizationUrl": "https://accounts.google.com/…", "state": "…", "expiresAt": "…" } }
-```
-
-- Genera `state`, `nonce` y el secreto de PKCE, y los guarda 10 minutos junto con la empresa y el `redirectUri`
-  (`SyntroAuth.Infrastructure/Services/OAuthFlowService.cs:40-51`). El `nonce` y el secreto de PKCE no salen en la respuesta
-  como campos: el `nonce` y el resumen del secreto viajan dentro de la URL.
-- El origen del `redirectUri` tiene que estar en `CORS_ALLOWED_ORIGINS` o ser de una aplicación activa de esa empresa
-  (`OAuthEndpoints.cs:258-271`).
-- Tiene límite por IP: 60 por hora (`RateLimitMiddleware.cs:140`, `appsettings.json:48-49`). `oauth/login` no tiene.
-
-**Terminar: `POST /api/auth/oauth/login`** (`OAuthEndpoints.cs:95-157`), anónimo.
-
-```
-X-Tenant-Id: <la misma empresa>
-{ "provider": "google", "code": "…", "state": "<el de start>", "redirectUri": "<idéntico al de start>" }
-```
-
-- El `state` se borra al leerlo, **coincida o no** (`OAuthFlowService.cs:74-84`). No hay segundo intento con el mismo.
-- Empresa y `redirectUri` se comparan con lo guardado; el `redirectUri`, letra por letra.
-- Sale bien de dos formas: la sesión, o `{ result: "mfa_required", tempToken, message }`. Si `message` es
-  `SETUP_REQUIRED`, la persona todavía tiene que configurar el segundo factor.
-
-syntroAuth no puede saber si el navegador que vuelve es el que empezó. Eso lo sigue comprobando la cookie del front
-(`_docs/SSO_SUITE_GUIDE.md` §9, E15, paso 2).
-
-### 2.3 Diseño
-
-**Empezar (`app/api/bff/oauth/start/route.ts`):**
-
-1. Sin `APP_ORIGIN`, sin empresa configurada o con otro proveedor: `error=oauth_config`.
-2. `POST /api/auth/oauth/start` con `redirectUri = callbackUrl(APP_ORIGIN)` y `X-Tenant-Id` **puesto a mano**. En una
-   navegación completa el navegador no manda ese encabezado, así que `clientHeaders` no lo trae.
-3. Leer la respuesta con una función pura que devuelve `{ url, state }` o `null`. Exige `https://accounts.google.com` como
-   origen de la URL: el front no redirige a cualquier dirección que le llegue.
-4. Guardar la cookie y redirigir con 303.
-
-`/api/auth/oauth/start` **no** se agrega a `src/server/routes.ts`. Lo llama sólo el servidor, como a `oauth/login`.
-
-**Qué guarda `__Host-sa_oauth`:** los mismos tres campos.
-
-| Campo | De dónde sale | Para qué |
-|---|---|---|
-| `provider` | `google` | Va en la segunda llamada |
-| `state` | El de syntroAuth, ya no uno propio | Se compara a la vuelta y va en la segunda llamada |
-| `tenantId` | La empresa usada en `start`, nunca `null` | Garantiza la misma empresa en las dos llamadas, aunque la configuración cambie en el medio |
-
-El `redirectUri` no se guarda: las dos llamadas lo arman con la misma función y `APP_ORIGIN`. Si esa variable cambia con
-alguien a mitad de camino, recibe `401` y empieza de nuevo.
-
-**Volver (`app/auth/callback/route.ts`):** igual que hoy, más el `state` en el cuerpo y la traducción de errores de §2.4. El
-paso de segundo factor ya está bien escrito (`:47-52`) y no cambia.
-
-**Elegir la cuenta.** Hoy la URL lleva `prompt=select_account` y la de syntroAuth no. Sin él, Google puede entrar directo
-con la única cuenta abierta: a quien se le rechaza esa cuenta, «probá de nuevo» le repite el rechazo sin dejarlo elegir
-otra. Se puede agregar ese parámetro a la URL recibida sin tocar `state`, `nonce` ni PKCE (decisión D6).
-
-### 2.4 Qué ve la persona en cada rechazo
-
-La traducción es una función pura, `oauthErrorFor(estado, código)`: mira primero el código y, si no lo conoce, el estado.
-La persona ve un mensaje de la lista cerrada `oauth-errors.data.ts` y el código corto del front. Los textos son propuestas.
-
-| Respuesta | Cuándo | Código del front | Mensaje |
-|---|---|---|---|
-| `400` en cualquiera (`VALIDATION_ERROR`, `INVALID_REDIRECT_URI`, `UNSUPPORTED_PROVIDER`, `MISSING_TENANT`) | Error nuestro o de configuración | `oauth_config` | El inicio de sesión con Google no está disponible. |
-| `429 RATE_LIMIT_EXCEEDED` en `start` | Más de 60 inicios por hora desde esa red | `oauth_limit` | Hubo demasiados intentos desde tu red. Esperá un rato y probá de nuevo. |
-| `401 OAUTH_STATE_INVALID` u `OAUTH_NONCE_INVALID` | Venció, ya se usó, o no coincide la empresa o el `redirectUri` | `oauth_expired` | El inicio de sesión con Google venció o ya se usó. Empezá de nuevo. |
-| `401 INVALID_TOKEN` u `OAUTH_AUTH_FAILED` | Google rechazó el código, o la cuenta no puede entrar en esta empresa | `oauth` | No se pudo iniciar sesión con Google. Probá con otra cuenta o de nuevo. |
-| `403 SIGNUP_INVITATION_ONLY` | No tiene cuenta y la empresa es sólo por invitación | `oauth_invite` | Esta cuenta de Google no tiene acceso. Pedí una invitación. |
-| `423 USER_BANNED` o `USER_SUSPENDED`, `410 USER_DELETED`, `401 USER_REVOKED` | Cuenta bloqueada, borrada o revocada | `oauth_blocked` | Tu cuenta no está habilitada. Hablá con quien la administra. |
-| `503` (`OAUTH_FLOW_UNAVAILABLE`, `RATE_LIMIT_UNAVAILABLE`, `LOGIN_UNAVAILABLE`, `SIGNUP_UNAVAILABLE`, `SESSION_UNAVAILABLE`, `AUDIT_UNAVAILABLE`), otro `5xx` o sin respuesta | Algo no contestó | `oauth_unavailable` | El servicio de autenticación no responde. Probá de nuevo en unos segundos. |
-| Google vuelve con `error=access_denied` | La persona canceló | `oauth_cancelled` | Cancelaste el inicio de sesión con Google. |
-| La cookie falta o no coincide | Otro navegador, más de 10 minutos, recargar la vuelta | `oauth_state` | El de hoy. |
-| `200 mfa_required` | Falta el segundo factor | Ninguno | Va a `/login/2fa`, o a `/mfa/setup` si es `SETUP_REQUIRED` |
-
-- **El front no reintenta solo ante un `503` de `oauth/login`.** El `state` puede estar gastado. La persona toca el botón y
-  empieza un flujo nuevo.
-- **Una cuenta inactiva cae en `oauth`.** syntroAuth la contesta como `401 OAUTH_AUTH_FAILED`: `USER_INACTIVE` no está en su
-  tabla (`OAuthEndpoints.cs:182-203`).
-- **Dos pestañas a la vez:** la segunda pisa la cookie de la primera. Volver por la primera da `oauth_state` y borra la
-  cookie, así que también falla la segunda. Ya es así hoy; se resuelve empezando de nuevo.
-
-**Al log del servidor:** paso (`start` o `login`), estado, código de syntroAuth y, si viene, `x-correlation-id`. Nunca `code`, `state`,
-URL de Google, email ni cuerpo. El detalle completo queda en el log de syntroAuth, y ese identificador permite encontrarlo.
-
-## 3. Dirección única
-
-### 3.1 Cómo está hoy
-
-- Las dos direcciones sirven el mismo programa. `/login` en la vieja se muestra y se usa ahí.
-- Las cookies `__Host-` valen para un solo dominio. La de Google se guarda en la vieja, Google vuelve a `cuenta` y no la
-  encuentra: `error=oauth_state` (reproducido por Gabriel).
-- `redirectTo` (`proxy.ts:60-62`) ya manda a `APP_ORIGIN`, pero sólo en algunos casos: sin sesión, y en los links viejos.
-- **Los links viejos con `?token=` están rotos por la dirección vieja.** `proxy.ts:72-79` guarda la cookie en el dominio
-  viejo y redirige al nuevo, donde no está. Los de hoy llevan `#token=` y no pasan por ahí.
-
-La dirección vieja tiene que seguir activa: hay mails enviados que apuntan a ella
-(`syntroAuth/_docs/PLAN_KIT_NEGOCIO_2026-12-18.md`, D6).
-
-### 3.2 Diseño
-
-Una función pura, `canonicalRedirect(pedido, configuración)`, que devuelve la URL de destino o `null`. Se evalúa primero en
-`proxy.ts`. Cláusulas de guarda, en orden:
-
-1. Sin `APP_ORIGIN`: `null`.
-2. El dominio del pedido **no está en `REDIRECT_HOSTS`**: `null`.
-3. El dominio es el de `APP_ORIGIN`: `null`. Una lista mal cargada no puede armar un círculo.
-4. El método no es `GET` ni `HEAD`: `null`. Un envío no se reenvía a otro dominio.
-5. Es `/health`, `/auth/callback` o `/api/*`: `null`, con una excepción, `GET /api/bff/oauth/start`. Una pestaña vieja
-   todavía puede tocar el botón de Google.
-6. Si no, el mismo camino y la misma consulta, sobre `APP_ORIGIN`, con **307**.
-
-`REDIRECT_HOSTS` es una variable nueva, que el servidor lee al arrancar:
-`syntro-auth-frontend-test-production.up.railway.app`. Vacía, no cambia nada.
-
-**Por qué una lista y no «todo lo que no sea `APP_ORIGIN`»:** si el dominio llegara distinto de lo esperado, la segunda
-opción dejaría el sitio entero dando vueltas. Con la lista, lo desconocido se atiende como hoy.
-
-**Por qué 307 y no 308:** el navegador puede recordar el permanente, y volver atrás no dependería de nosotros.
-
-**Redirección abierta.** El destino es siempre `APP_ORIGIN`; el pedido sólo aporta camino y consulta. Hay una trampa,
-comprobada en Node 22:
-
-| Camino pedido | `new URL(camino, origen)` | Asignar `pathname` sobre `APP_ORIGIN` |
-|---|---|---|
-| `//evil.example/x` | `https://evil.example/x` ❌ | `https://cuenta.syntropysoft.com//evil.example/x` ✔ |
-| `/\evil.example` | `https://evil.example/` ❌ | `https://cuenta.syntropysoft.com//evil.example` ✔ |
-
-Se usa la segunda forma, con esos casos como tests.
-
-**Chequeos de salud:** `/health` queda afuera por camino, y el dominio que use Railway para chequear no está en la lista.
-
-**Links de los mails:** el `#token=…` no llega al servidor, pero el navegador lo conserva al seguir una redirección que no
-trae otro fragmento (RFC 9110 §10.2.2). Con `?token=` la consulta viaja al dominio nuevo y la cookie se escribe en el correcto.
-
-**Costo:** quien tenga una sesión abierta en la dirección vieja vuelve a entrar una vez. En una pestaña vieja ya abierta, el
-cambio de pantalla puede necesitar una recarga.
-
-## 4. Empresa fija
-
-### 4.1 Cómo está hoy
-
-- **Por nombre.** `useLoginPageController.ts:71-82` pide `GET /api/tenants/by-name/{name}`, que no existe. syntroAuth
-  contesta `401` porque exige sesión en toda ruta sin regla propia (`SyntroAuth.Api/Authorization/AuthorizationSetup.cs:28`).
-- **Vacía.** Borra la empresa guardada y usa `DEFAULT_TENANT_ID` (`src/common/lib/config.ts:9-11`): `NEXT_PUBLIC_TENANT_ID` o
-  la de fábrica.
-- **La guardada en el navegador pisa la fija.** `config.ts:16` prefiere `localStorage`. La escriben el registro
-  (`useRegisterPageController.ts:61`) y la pantalla de empresa (`useTenantController.ts:40,75`).
-- **Además, el login la vuelve a poner en el campo** (`useLoginPageController.ts:33-35`). En ese caso no llama a `by-name`,
-  porque el nombre coincide: por eso a algunas personas les anda y a otras no.
-- **El servidor tiene su copia** (`src/server/config.ts:37-39`), que usa sólo la vuelta de Google.
-
-**Qué llamadas dependen de la empresa.** Con sesión manda la del token, no el encabezado
-(`SyntroAuth.Api/Middleware/TenantContextMiddleware.cs:33-38`). Buscando `GetTenantId()` en `SyntroAuth.Api`, las anónimas que
-usa este front son cuatro: `login`, `oauth/start`, `oauth/login` y `forgot-password`.
-
-### 4.2 Diseño
-
-**La empresa la pone el servidor, no el navegador.**
-
-- Variable nueva, `LOGIN_TENANT_ID`, que el servidor lee al arrancar.
-- `clientHeaders` (`src/server/backend.ts:14-27`) deja de copiar el `X-Tenant-Id` del navegador y pone la fija.
-- `prepareRequest` (`src/server/proxy-handler.ts:76`) sigue poniendo la del link del mail, si el link la trae.
-- Si falta o no es un UUID, no se llama a syntroAuth y queda en el log: `login` y `forgot-password` contestan
-  `503 LOGIN_TENANT_NOT_CONFIGURED`, y Google vuelve con `oauth_config`. Caer en la de fábrica en silencio se vería como «contraseña incorrecta». Es el mismo criterio que `APP_ORIGIN`.
-- Se van: el campo, `tenant.storage.ts`, `DEFAULT_TENANT_ID`, `getTenantByName`, su traducción, la regla `by-name`
-  (`src/server/routes.ts:50`), el parámetro `tenant` de `oauth/start` y `NEXT_PUBLIC_TENANT_ID`.
-
-Lo que haya quedado en `localStorage` no molesta: nadie lo lee.
-
-**Por qué no seguir con `NEXT_PUBLIC_TENANT_ID`.** Next reemplaza toda variable `NEXT_PUBLIC_*` por su valor **al construir**,
-también en el código del servidor (guía de variables de entorno de Next 16.4.6). El `Dockerfile` la recibe como argumento de
-construcción. Cambiarla en Railway no tiene efecto hasta construir la imagen otra vez; reiniciar o volver a una imagen
-anterior deja el valor viejo. Con `LOGIN_TENANT_ID` alcanza con reiniciar.
-
-**No es una barrera de seguridad.** Quien llame a mano puede mandar `tenantName` en el cuerpo del login, o ir directo a
-syntroAuth. No gana nada: necesita una cuenta válida en esa empresa. Fijarla ordena la pantalla; no da ni quita permisos.
-
-### 4.3 A quién le cambia
-
-| Persona | Qué pasa |
+| Respuesta de syntroAuth | La persona ve |
 |---|---|
-| Con cuenta en la empresa fija | Entra sin elegir nada |
-| **Super admin** | Su permiso es global, pero syntroAuth busca la cuenta **dentro de una empresa**. Entra sólo si su cuenta está en la fija. La cuenta inicial se crea en la de fábrica, salvo que se haya indicado `SEED_ADMIN_TENANT_ID` (`DatabaseInitializer.cs:150`) |
-| De otra empresa, con contraseña | `401`, «email o contraseña incorrectos», aunque sean correctos |
-| De otra empresa, con Google ya vinculado | `401 OAUTH_AUTH_FAILED`. Cada cuenta de Google se vincula a una sola cuenta en todo syntroAuth (`V1__init_janus.sql:108`), y si es de otra empresa se rechaza (`OAuthAuthenticationService.cs:277-278`) |
-| De otra empresa, con Google sin vincular | Se le crea **una cuenta nueva y separada** en la fija, si está abierta. Desde ahí ese Google ya no sirve para la otra |
-| De otra empresa, con sesión abierta | Sigue hasta que venza, porque manda el token. Después no vuelve a entrar |
+| `400` | `oauth_config`: no está disponible |
+| `401 OAUTH_STATE_INVALID` | `oauth_state`: no se pudo validar, probá de nuevo |
+| `429`, `5xx` o sin respuesta | `oauth_unavailable`: el servicio no responde |
+| Lo demás: otros `401`, `403` sólo por invitación, `423`/`410` cuenta bloqueada o borrada | `oauth`: no se pudo iniciar sesión |
 
-**Dos pantallas de este front dejan a la persona afuera:**
+Al log del servidor van el estado y el código de syntroAuth, que distinguen esos casos. Nunca `code`, `state` ni email. El segundo
+factor ya está resuelto en la vuelta (`route.ts:47-52`) y no cambia.
 
-- **`/register`** crea una empresa nueva y a su dueño, y termina en «iniciar sesión». Ese dueño no está en la fija.
-- **«Crear empresa» en `/tenant`** mueve a la persona a la empresa nueva (`TenantProvisioningService.cs`, paso 2). En el
-  próximo ingreso ya no está en la fija, ni con contraseña ni con Google.
+## 2. Sin empresa
 
-No pueden quedar abiertas con la empresa fija y sin otra entrada (decisión D2).
+**Hoy.** El campo Empresa busca el id en `by-name` (`useLoginPageController.ts:71-82`), una ruta que syntroAuth borró. Si está vacío,
+el front manda la de `NEXT_PUBLIC_TENANT_ID`, y una guardada en el navegador le gana (`src/common/lib/config.ts:16`).
 
-### 4.4 Cuentas nuevas con Google
+**Qué hace syntroAuth si no recibe empresa** (`TenantContextMiddleware.cs:33-58`): con sesión usa la del token. Sin sesión usa la
+configurada por defecto (`SyntroAuth_DEFAULT_TENANT_ID` o `SyntroAuth:DefaultTenantId`) y, si no hay, la de fábrica
+(`a0000000-0000-0000-0000-000000000001`). El admin inicial se crea en la de fábrica, salvo `SEED_ADMIN_TENANT_ID`
+(`DatabaseInitializer.cs:150`).
 
-Si alguien entra con Google y no tiene cuenta, syntroAuth **se la crea** en la empresa del pedido, salvo que sea sólo por
-invitación (`OAuthAuthenticationService.cs:417-439`). Esa marca nace apagada (`V18__tenant_invitation_only.sql`), se elige al
-crear la empresa y no hay ruta para cambiarla después (`KitMarkdown.cs:24`).
+**Cambio: borrar.**
 
-Mientras Google está roto, este camino está cerrado de hecho. Arreglarlo lo abre. La cuenta nueva no tiene permisos de
-administración, y el alta con contraseña por la API ya sigue la misma regla (`SelfSignup.cs`). No es un agujero nuevo, pero sí
-un botón público que crea cuentas (decisión D3).
+- El campo de `LoginCredentialForm.tsx`, la búsqueda, su traducción y la regla de `src/server/routes.ts:50`.
+- `tenant.storage.ts` y sus escrituras (`useRegisterPageController.ts:61`, `useTenantController.ts:40,75`). Lo que haya quedado en el
+  navegador no molesta: nadie lo lee.
+- `X-Tenant-Id` de `getDefaultHeaders`, `DEFAULT_TENANT_ID` y `defaultTenantId()`.
+- `NEXT_PUBLIC_TENANT_ID` del `Dockerfile` y del `README.md`. Después de publicar se puede sacar de Railway.
 
-### 4.5 Links de los mails
+Queda una sola empresa en el camino: la del link del mail (§4). `clientHeaders` (`src/server/backend.ts:16-17`) sigue aceptando el
+encabezado, aunque las pantallas ya no lo manden: lo usa el E2E para elegir empresa.
 
-Ninguno se rompe: syntroAuth saca la persona del token y no mira el encabezado.
+**Efectos:**
 
-| Link | ¿Trae empresa? | Con la empresa fija |
+- Sólo entra quien tenga su cuenta en la empresa por defecto. Vale también para el super admin.
+- **Un Google ya vinculado a una cuenta de otra empresa se rechaza.** La causa es `PROVIDER_LINK_TENANT_MISMATCH`, pero syntroAuth no
+  la muestra afuera: contesta `401 OAUTH_AUTH_FAILED` (`OAuthEndpoints.cs:182-208`) y la persona ve `oauth`. El motivo está sólo en
+  el log de syntroAuth.
+- **Un Google nuevo crea una cuenta,** sin permisos, en la empresa por defecto, salvo que esa empresa sea sólo por invitación.
+- **No usar «Registrate» ni «Crear empresa» con una cuenta que se quiera conservar.** La dejan en otra empresa, y por acá no vuelve
+  a entrar.
+
+## 3. Dirección de Railway
+
+Son pocas líneas, así que **entra**. En `proxy.ts`, después de la rama que deja pasar `/api/*`, `/auth/callback` y `/health`:
+
+- Si el pedido es `GET`, su dominio termina en `.up.railway.app` y no es el de `APP_ORIGIN`, responde 307 al mismo camino y la misma
+  consulta en `APP_ORIGIN`.
+- El destino se arma asignando `pathname` y `search` sobre `APP_ORIGIN`. Con `new URL(camino, origen)`, el camino
+  `//evil.example` se iría a otro sitio (comprobado en Node).
+
+Los chequeos de salud no cambian. Una pestaña vieja ya abierta puede seguir dando `oauth_state`: se recarga.
+
+## 4. Links de los mails
+
+**El cambio no los toca.** La empresa del link va por otro camino: la página la lee del link, `/api/bff/link` la guarda en la cookie
+y `src/server/proxy-handler.ts:76` la pone en el pedido. Nada de eso se borra.
+
+| Link | ¿Trae empresa? | Con este cambio |
 |---|---|---|
-| Aceptar invitación | Sí | Anda. Al terminar manda a la aplicación que invitó, no a este login |
-| Verificar email | Sí | Anda. Puede dejar una sesión abierta de otra empresa, que funciona hasta que venza |
-| Restablecer contraseña | No | Anda |
-| Desactivar segundo factor | No | Anda |
+| Invitación (`/accept-invitation`) | Sí (`InvitationService.cs:285`) | La sigue mandando |
+| Verificar mail (`/verify-email`) | Sí (`RedisEmailVerificationService.cs:44`) | La sigue mandando |
+| Contraseña nueva (`/reset-password`) | No (`RedisPasswordRecoveryService.cs:199`) | Sale sin empresa y anda igual |
+| Desactivar segundo factor | No (`RedisMfaDisableEmailChallengeService.cs:49`) | Sale sin empresa y anda igual |
 
-**Lo que falla es el paso siguiente,** para alguien de otra empresa:
+En los cuatro, syntroAuth saca la persona del token y no lee el encabezado, así que sirven para cualquier empresa.
 
-- Después de restablecer, la pantalla y el mail de confirmación ofrecen «Iniciar sesión» acá. Recibe un `401`.
-- Con el link vencido, la pantalla ofrece pedir otro en `/forgot-password`. Ese pedido sale con la empresa fija: dice que lo
-  envió y **el mail no llega nunca**. Hoy pasa lo mismo si el navegador no tiene una empresa guardada.
+- **Si el link apunta a la dirección vieja,** ahora pasa por la redirección. El token va en `#token=…`, que el navegador conserva al
+  redirigir (RFC 9110 §10.2.2). Hay que probarlo.
+- **Pedir el mail de contraseña nueva** desde acá (`/forgot-password`) sirve sólo para la empresa por defecto. Para otra, la pantalla
+  dice que lo envió y el mail no llega.
 
-Se arregla con texto: «Volvé a la aplicación donde usás esta cuenta», sin nombrar la empresa (PR 4). El mail de confirmación es
-de syntroAuth y queda fuera de este trabajo.
+## 5. Tests primero
 
-## 5. Casos que fallan
-
-| Caso | Qué se ve |
-|---|---|
-| `LOGIN_TENANT_ID` sin cargar o mal escrita | Nadie entra: «no está configurado». El detalle, en el log. `/health` sigue bien |
-| `LOGIN_TENANT_ID` con una empresa que no existe | Contraseña: `401` para todos. Google: `401`, `oauth` |
-| `REDIRECT_HOSTS` sin cargar | Como hoy: la dirección vieja se usa y Google falla ahí |
-| `REDIRECT_HOSTS` incluye la dirección nueva | Se ignora, sin círculo |
-| `APP_ORIGIN` no está en `CORS_ALLOWED_ORIGINS` de syntroAuth | `400 INVALID_REDIRECT_URI`: `oauth_config` |
-| La dirección de vuelta no está registrada en Google | Error de Google, antes de volver al front |
-| Google no acepta PKCE en este tipo de cliente | `401 OAUTH_AUTH_FAILED`: `oauth`. El arreglo sería en syntroAuth |
-| Redis caído en syntroAuth | `503`: `oauth_unavailable`, y nadie entra |
-| Publicación con alguien a mitad del ingreso | `oauth_expired`: empieza de nuevo |
-
-## 6. Tests primero
-
-No hay tests unitarios en el repo; `docs/TODO.md` ya propone vitest. Cada test se escribe y se ve en rojo antes del código.
-
-**Funciones puras**
-
-| Función | Casos |
-|---|---|
-| `parseOAuthStart(cuerpo)` | Válido; sin `state`; sin URL; URL de otro dominio; URL `http`; cuerpo vacío |
-| `oauthErrorFor(estado, código)` | Una fila por respuesta de §2.4; código desconocido con 4xx y con 5xx; sin respuesta |
-| `canonicalRedirect(pedido, config)` | Cada guarda de §3.2; camino y consulta conservados; los dos caminos maliciosos; `/health`; `POST` |
-| `loginTenantId(valor)` | UUID; vacío; con espacios; cualquier otra cosa |
-| `decodeOAuthState` | Cookie sin empresa (formato anterior): inválida, empieza de nuevo |
-
-**Rutas con syntroAuth simulado.** Se llama al manejador y se mira qué pidió y qué contestó:
-
-- `start` manda empresa y `redirectUri`, y la cookie guarda el `state` de la respuesta.
-- La vuelta manda el **mismo** `state`, la misma empresa y el mismo `redirectUri`.
-- Si el `state` no coincide, **no se llama** a syntroAuth.
-- `mfa_required` lleva a `/login/2fa`; con `SETUP_REQUIRED`, a `/mfa/setup`; con sesión, a la pantalla del rol.
-- El log no contiene `code`, `state` ni email.
-- Un `X-Tenant-Id` del navegador no cambia la empresa; la del link del mail sí se respeta.
-
-**E2E (`scripts/e2e/bff.sh`), contra la imagen real de syntroAuth**
+En `scripts/e2e/bff.sh`, que corre contra la imagen real de syntroAuth. Los nuevos se ven en rojo antes del código, salvo
+los dos últimos, que ya pasan hoy y cuidan que nada se rompa:
 
 - `start` redirige a Google con `state`, `nonce` y `code_challenge`.
-- Código falso: el log de syntroAuth muestra que **pasó la validación del `state`**. Sin eso, el test sigue verde con Google
-  roto (§2.1).
-- Empezar dos veces y volver con el `state` ya usado: `oauth_expired`.
-- Dirección vieja: `/login` da 307, `/health` da 200, `POST` no redirige.
-- **Hay que rehacer parte del script en el PR 5.** Hoy crea tres empresas y elige una con `X-Tenant-Id`
-  (`bff.sh:30-34,111-139,227-243`). Con la empresa fija, eso deja de funcionar. Las cuentas de prueba pasan a una sola empresa
-  y el front arranca con `LOGIN_TENANT_ID` apuntando a ella.
+- Un código falso con el `state` correcto da `oauth`. Hoy también, pero por el `400`; con la tabla de §1, ese `400` daría
+  `oauth_config`, y el test pasa a distinguirlos.
+- Repetir la vuelta con el mismo `state` y la misma cookie da `oauth_state`.
+- Con un dominio `.up.railway.app`: `/login` da 307 a `APP_ORIGIN`, `/health` da 200 y `//evil.example` no sale del sitio.
+- El HTML de `/login` no tiene el campo Empresa.
+- Una cuenta de la empresa por defecto entra con contraseña **sin** `X-Tenant-Id`.
+- Un link con empresa la manda a syntroAuth; los chequeos de invitación que ya existen tienen que seguir verdes.
 
-El ingreso completo con Google **no se puede probar de punta a punta** sin una cuenta real. Queda para producción.
+Hay que indicarle al script dónde está syntroAuth con `SYNTROAUTH_REPO`.
 
-## 7. PR, en orden
+## 6. Prueba en producción
 
-| PR | Qué lleva | Antes de publicarlo |
-|---|---|---|
-| **1. Tests** | vitest (sólo desarrollo), un paso en CI, y tests de las funciones puras que se van a tocar. Sin cambios para la persona | Nada |
-| **2. Dirección única** | §3 | `REDIRECT_HOSTS` en Railway |
-| **3. Google** | §2. Cierra E15 y E19. Sigue usando la empresa de hoy | D3, D5 y D6 |
-| **4. Cerrar las salidas sin regreso** | `/register` y «Crear empresa» según D2, y los textos de §4.5 | D2 |
-| **5. Empresa fija** | §4.2, sin el campo. Cierra E17 | D1 y `LOGIN_TENANT_ID` en Railway |
+| Qué | Quién |
+|---|---|
+| `start` redirige a Google; la dirección vieja redirige a `cuenta`; `/health` da 200 | Ventana principal, con `curl` |
+| Entrar con Google | Gabriel |
+| Entrar con contraseña como super admin, en un navegador que tenga otra empresa guardada | Gabriel |
+| Abrir un link de mail, también cambiándole el dominio por el viejo | Gabriel |
 
-- **El 2 va antes que el 3** para que al probar Google el resultado no dependa de por dónde entró cada uno.
-- **El 4 va antes que el 5:** al revés, durante un rato el registro crea dueños que no pueden entrar.
-- **Cada PR actualiza** `docs/TODO.md` y la ficha `.claude/rules/00-sf-gate.md`, que todavía dice que no hay dominio propio y
-  que la empresa sale del navegador. El 5 actualiza también `README.md` y `OAUTH_INTEGRATION_EXAMPLE.md`.
-- **Para volver atrás** alcanza con publicar la versión anterior. No hay cambios en la base ni en syntroAuth. Después del 5,
-  no borrar `NEXT_PUBLIC_TENANT_ID` de Railway hasta darlo por bueno.
+## 7. No comprobado
 
-## 8. Qué se prueba en producción, y quién
+- **Que Google acepte PKCE con este cliente.** syntroAuth lo tiene como hipótesis (`_docs/INCOGNITAS.md`, Q-1). Si no lo acepta, Google
+  sigue sin andar y el arreglo es en syntroAuth.
+- Qué dominio ve `proxy.ts` detrás de Railway. Si no es el del pedido, no redirige; queda usar siempre `cuenta`.
+- **Que la cuenta de super admin esté en la empresa por defecto de producción,** ni si esa empresa es sólo por invitación. No se leyeron
+  datos ni variables. Para saber lo primero, hoy: entrar en `cuenta` con contraseña y el campo Empresa vacío. Vale mientras
+  `NEXT_PUBLIC_TENANT_ID` y la empresa por defecto de syntroAuth sean la misma.
 
-| Después de | Qué | Quién |
-|---|---|---|
-| 2 | `/health` da 200 en las dos direcciones; `/login` en la vieja da 307 a `cuenta`; en `cuenta` no redirige | Ventana principal, con `curl` |
-| 2 | Abrir un link de mail cambiando a mano el dominio por el viejo: conserva el token y anda | Gabriel |
-| 3 | `start` redirige a Google con `state` y `code_challenge` | Ventana principal, con `curl` |
-| 3 | **Entrar con Google de verdad.** Es la prueba de que Google acepta PKCE | Gabriel |
-| 3 | Entrar con Google en una cuenta con segundo factor | Gabriel |
-| 3 | Cancelar en Google, y elegir una cuenta sin acceso: ver los dos mensajes | Gabriel |
-| 4 | `/register` queda como se decidió | Ventana principal |
-| 5 | Super admin con contraseña, en un navegador que tenga otra empresa guardada | Gabriel |
-| 5 | Recuperar contraseña: llega el mail y el link anda | Gabriel |
-| 5 | Aceptar una invitación de otra empresa | Gabriel, con una cuenta de prueba |
+## 8. Decisiones
 
-## 9. Lo no comprobado
-
-- **Que Google acepte PKCE con este cliente.** syntroAuth lo tiene anotado como hipótesis (`_docs/INCOGNITAS.md`, Q-1). Es el
-  riesgo principal: si no lo acepta, el PR 3 queda bien y Google sigue sin andar.
-- **En qué empresa está la cuenta del super admin,** si la de fábrica está abierta, y si hay dueños de otras empresas que usen
-  este front. No se leyeron datos de producción.
-- **Los valores actuales de Railway.** El de `NEXT_PUBLIC_TENANT_ID` es el que indicó el pedido. El plan del kit da por
-  hechos el dominio, `APP_ORIGIN`, CORS y el registro en Google.
-- **Si al cambiar una variable Railway reconstruye o reusa la imagen.** El diseño no depende de eso.
-- **Qué dominio ve `proxy.ts` detrás de Railway.** El código afirma que es el del pedido, verificado cuando había una sola
-  dirección. Lo confirma la primera prueba del PR 2; si no fuera así, simplemente no redirige.
-- **Que una pestaña vieja se recupere sola** al cambiar de dominio.
-- **Nada de esto se ejecutó,** salvo la comparación de URL de §3.2. El 400 y el `oauth_state` los reprodujeron la ventana
-  principal y Gabriel.
-
-## 10. Decisiones de Gabriel
-
-**D1. ¿Qué empresa queda fija?**
-
-| Opción | A favor | En contra |
-|---|---|---|
-| **a. La de fábrica** (`a0000000-…-0001`) | Es la de hoy. La cuenta inicial del super admin se crea ahí, salvo configuración distinta | No se puede hacer «sólo por invitación» por la API |
-| b. Una propia, nueva | Puede nacer sólo por invitación | Hay que crear ahí otra cuenta de super admin, con otro alta y otro segundo factor |
-| c. Una que ya existe | Sirve si este front es para la gente de esa empresa | El super admin no entra, si su cuenta no está ahí |
-
-**Recomendación: a**, si tu cuenta de super admin está ahí. Se comprueba sin mirar datos: entrar hoy en `cuenta` con el campo
-Empresa **vacío**. Si entrás, está en la que usa el front hoy.
-
-**D2. ¿Qué hacemos con `/register` y «Crear empresa»?**
-
-- **a. Cerrarlas en este front** (recomendada): se sacan el link, la pantalla y el permiso del servidor intermedio. Las empresas
-  nuevas se crean por otra vía.
-- b. Dejarlas y sumar una entrada aparte para otras empresas, que mande el nombre en `tenantName`. Contradice sacar el campo.
-- c. Dejarlas como están. No: la persona crea su empresa y queda afuera.
-
-Si hoy algún dueño de otra empresa administra sus aplicaciones desde acá, **a** lo deja sin entrada y conviene **b**.
-
-**D3. ¿Puede cualquiera crearse una cuenta entrando con Google?** Hace falta antes del PR 3.
-
-- **a. No, sólo invitados** (recomendada). En la de fábrica hay que prender la marca directamente en la base: lo hacés vos, o se
-  pide una ruta a syntroAuth. Las cuentas que ya existen siguen entrando.
-- b. Sí. Aparecen cuentas sin permisos, que no pueden hacer casi nada si se elige D2-a.
-
-**D4. ¿Mandamos toda la dirección vieja a `cuenta`?**
-
-- **a. Sí, todas las páginas, y la vieja sigue activa** (recomendada). Quien tenga sesión ahí entra una vez más.
-- b. Sólo el botón de Google. Quedan dos direcciones con sesiones separadas.
-- c. Apagar la vieja. Rompe los links de mails ya enviados.
-
-**D5. ¿Qué le decimos a una cuenta bloqueada, borrada o revocada?**
-
-- **a. Un solo mensaje** (recomendada): «Tu cuenta no está habilitada. Hablá con quien la administra».
-- b. Uno distinto por caso. Da más detalle y revela el motivo.
-
-**D6. ¿Google pregunta siempre qué cuenta usar?**
-
-- **a. Sí, como hoy** (recomendada). Permite corregir si entró con la cuenta equivocada.
-- b. No. Un paso menos, pero quien fue rechazado puede no tener cómo elegir otra.
-
-Los textos de §2.4 y §4.5 también los aprueba Gabriel, al revisar cada PR.
+No queda ninguna abierta. Gabriel decidió que el front vaya sin empresa.
