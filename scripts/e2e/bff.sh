@@ -48,7 +48,7 @@ RAILWAY='Host: front-e2e.up.railway.app'
 check "/login → 307 al mismo camino y consulta en APP_ORIGIN" "307 http://localhost:3000/login?error=oauth" \
   "$(curl -s -o /dev/null -w '%{http_code} ' -D "$W/rw.h" -H "$RAILWAY" "$F/login?error=oauth")$(hdr Location < "$W/rw.h")"
 check "/health → 200" 200 "$(status -H "$RAILWAY" "$F/health")"
-check "//evil.example no sale del sitio" yes \
+check "//evil.example no sale del sitio (lo normaliza Next con un 308, antes de proxy.ts)" yes \
   "$(curl -s -o /dev/null --path-as-is -w '%{redirect_url}' -H "$RAILWAY" "$F//evil.example" | grep -q '^http://localhost:3000/' && echo yes || echo no)"
 
 say "Headers de seguridad y CSP con nonce"
@@ -115,11 +115,12 @@ check "callback sin cookie de state → oauth_state" "303 http://localhost:3000/
   "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$F/auth/callback?code=abc&state=$STATE")"
 check "callback con error del proveedor → oauth" "303 http://localhost:3000/login?error=oauth" \
   "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -b "__Host-sa_oauth=$SC" "$F/auth/callback?error=access_denied&state=$STATE")"
-# El Google simulado del backend decodifica el code como JSON en base64url y se cae si no lo es: e30 es "{}".
+# El Google simulado del backend decodifica el code como JSON en base64url y se cae si no lo es.
+CODE=$(printf '{"e2e":"codigo-falso"}' | base64 | tr -d '=\n')
 check "callback con state correcto pero code falso → oauth (el backend rechaza)" "303 http://localhost:3000/login?error=oauth" \
-  "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -b "__Host-sa_oauth=$SC" "$F/auth/callback?code=e30&state=$STATE")"
+  "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -b "__Host-sa_oauth=$SC" "$F/auth/callback?code=$CODE&state=$STATE")"
 check "repetir la vuelta con el mismo state y la misma cookie → oauth_state" "303 http://localhost:3000/login?error=oauth_state" \
-  "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -b "__Host-sa_oauth=$SC" "$F/auth/callback?code=e30&state=$STATE")"
+  "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -b "__Host-sa_oauth=$SC" "$F/auth/callback?code=$CODE&state=$STATE")"
 
 say "Login con password por el BFF"
 EMAIL="bff-$(date +%s)@e2e.test"
@@ -271,6 +272,7 @@ check "aceptar sin cookie de link → 400 LINK_TOKEN_MISSING" "400 LINK_TOKEN_MI
 
 say "Logs"
 check "logs del front sin JWT" 0 "$(docker logs "$FC" 2>&1 | grep -c 'eyJ')"
+check "logs del front sin el code ni el state de OAuth" 0 "$(docker logs "$FC" 2>&1 | grep -cF -e "$CODE" -e "$STATE")"
 check "logs del front sin el email" 0 "$(docker logs "$FC" 2>&1 | grep -c "$EMAIL")"
 check "logs del backend sin el email" 0 "$(e2e_log_count "$EMAIL")"
 

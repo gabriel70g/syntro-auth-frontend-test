@@ -69,37 +69,39 @@ Y agregá el botón en tu login (ver Paso 4 abajo).
 
 ```typescript
 /**
- * Inicia el flujo OAuth redirigiendo al proveedor (Google, Apple, etc.)
+ * Inicia el flujo OAuth: SyntroAuth genera el `state` y arma la URL del proveedor.
  * 
- * @param provider - Nombre del proveedor ('google', 'apple', etc.)
- * @param clientId - Client ID público del proveedor (se obtiene del backend)
+ * @param provider - Nombre del proveedor ('google')
  */
-initiateOAuth(provider: string, clientId: string): void {
+async initiateOAuth(provider: string): Promise<void> {
     // Guard clause: solo ejecutar en cliente
     if (typeof window === 'undefined') {
         throw new Error('initiateOAuth solo puede ejecutarse en el cliente');
     }
     
     // Guard clause: validar parámetros
-    if (!provider || !clientId) {
-        throw new Error('Provider y clientId son requeridos');
+    if (!provider) {
+        throw new Error('Provider es requerido');
     }
 
-    // Importar funciones puras (ajustá la ruta según tu estructura)
-    const { buildOAuthUrl, getCurrentRedirectUri } = require('@common/lib/oauth');
-    
-    // Construir URL de autorización (función pura)
-    const redirectUri = getCurrentRedirectUri();
-    const authUrl = buildOAuthUrl(provider, clientId, redirectUri, provider);
+    const API_URL = process.env.NEXT_PUBLIC_API_URL || 'https://syntroauth-production.up.railway.app';
+    const response = await fetch(`${API_URL}/api/auth/oauth/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider, redirectUri: `${window.location.origin}/auth/callback` }),
+    });
+    if (!response.ok) {
+        throw new Error('No se pudo iniciar el login');
+    }
+    const { data } = await response.json();
 
-    // Redirigir al proveedor OAuth
-    window.location.href = authUrl;
+    // Atar el `state` a este navegador y redirigir al proveedor
+    sessionStorage.setItem('oauth_state', data.state);
+    window.location.href = data.authorizationUrl;
 }
 ```
 
-**📝 Ajustes necesarios:**
-- En este repo: `@common/lib/oauth` (ver `src/common/lib/oauth.ts`)
-- Si usás JavaScript puro, cambiá `require()` por `import`
+**📝 El `state`:** dura 10 minutos y sirve una sola vez. En el callback, compará el `state` de la URL con el guardado; si no coincide, no sigas. Si tu front tiene servidor, guardalo en una cookie HttpOnly, como hace este repo en `app/api/bff/oauth/start/route.ts` y `app/auth/callback/route.ts`.
 
 ### Método 2: Login OAuth (intercambiar código por tokens)
 
@@ -107,12 +109,13 @@ initiateOAuth(provider: string, clientId: string): void {
 /**
  * Intercambia el código de autorización OAuth por tokens JWT
  * 
- * @param request - { provider, code, redirectUri }
+ * @param request - { provider, code, state, redirectUri } (el mismo redirectUri que en oauth/start)
  * @returns { success, session?, error? }
  */
 async oauthLogin(request: { 
     provider: string; 
     code: string; 
+    state: string; 
     redirectUri: string 
 }): Promise<{ 
     success: boolean; 
@@ -120,10 +123,10 @@ async oauthLogin(request: {
     error?: string 
 }> {
     // Guard clause: validar request
-    if (!request.provider || !request.code || !request.redirectUri) {
+    if (!request.provider || !request.code || !request.state || !request.redirectUri) {
         return {
             success: false,
-            error: 'Provider, code y redirectUri son requeridos',
+            error: 'Provider, code, state y redirectUri son requeridos',
         };
     }
 
@@ -138,6 +141,7 @@ async oauthLogin(request: {
             body: JSON.stringify({
                 provider: request.provider,
                 code: request.code,
+                state: request.state,
                 redirectUri: request.redirectUri,
             }),
         });
@@ -239,7 +243,7 @@ const handleOAuthLogin = (provider: string) => {
     }
     
     // Redirigir a OAuth provider
-    authService.initiateOAuth(provider, providerConfig.clientId);
+    authService.initiateOAuth(provider);
 };
 ```
 
@@ -267,8 +271,8 @@ const handleOAuthLogin = (provider: string) => {
 **Flujo completo:**
 1. Usuario hace clic en "Continuar con Google"
 2. Se redirige a Google
-3. Google redirige a `/auth/callback?code=...`
-4. La página de callback intercambia código por tokens
+3. Google redirige a `/auth/callback?code=...&state=...`
+4. La página de callback compara el `state` e intercambia código por tokens
 5. Usuario autenticado ✅
 
 ---
@@ -298,17 +302,15 @@ OAUTH_GOOGLE_CLIENT_SECRET=GOCSPX-tu-secret
 # Frontend (tu app) - Railway
 NEXT_PUBLIC_API_URL=https://syntroauth-production.up.railway.app
 NEXT_PUBLIC_REDIRECT_URI=https://tu-frontend.up.railway.app
-NEXT_PUBLIC_TENANT_ID=a0000000-0000-0000-0000-000000000001
 ```
 
 **El frontend:**
 - ✅ Obtiene el Client ID automáticamente del backend (público, seguro)
 - ✅ Solo redirige al usuario a Google
-- ✅ Recibe el código y lo pasa al backend
-- ✅ Envía `X-Tenant-Id` header (requerido para multi-tenant)
+- ✅ Recibe el código y el `state` y los pasa al backend
 - ❌ **NO tiene acceso al Client Secret** (solo el backend)
 
-**IMPORTANTE**: `NEXT_PUBLIC_TENANT_ID` es requerido porque cuando un usuario viene de OAuth, el backend no sabe a qué tenant asignarlo. El frontend debe indicarlo mediante el header `X-Tenant-Id`.
+**Empresa**: si no mandás `X-Tenant-Id`, SyntroAuth usa la empresa por defecto. Si tu app es de otra, mandá el mismo `X-Tenant-Id` en `oauth/start` y en `oauth/login`.
 
 ---
 

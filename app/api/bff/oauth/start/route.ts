@@ -32,9 +32,8 @@ export async function GET(req: NextRequest) {
     const authorization = backendRes?.ok ? authorizationFrom(provider, body) : null;
     if (!authorization) {
         const status = backendRes?.status ?? null;
-        const code = backendErrorCode(body);
-        console.warn('oauth/start', status, code);
-        return toLogin(oauthErrorFor(status, code));
+        console.warn('oauth/start', status, backendErrorCode(body));
+        return toLogin(oauthErrorFor(status, body));
     }
 
     const res = NextResponse.redirect(authorization.url, 303);

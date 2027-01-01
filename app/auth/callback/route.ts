@@ -36,11 +36,10 @@ export async function GET(req: NextRequest) {
         body: JSON.stringify({ provider: saved.provider, code, state, redirectUri: callbackUrl(origin) }),
     });
     const { body, tokens } = stripTokens(backendRes && (await readJson(backendRes)));
-    if (!backendRes?.ok) {
+    if (!backendRes?.ok || body === null) {
         const status = backendRes?.status ?? null;
-        const errorCode = backendErrorCode(body);
-        console.warn('oauth/login', status, errorCode);
-        return redirect(`/login?error=${oauthErrorFor(status, errorCode)}`);
+        console.warn('oauth/login', status, backendErrorCode(body));
+        return redirect(`/login?error=${oauthErrorFor(status, body)}`);
     }
 
     if (tokens.tempToken) {

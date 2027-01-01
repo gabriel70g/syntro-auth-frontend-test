@@ -54,7 +54,8 @@ function contentSecurityPolicy(nonce: string): string {
 }
 
 /**
- * Acá `req.nextUrl` trae el host del pedido (verificado en producción), así que sirve de fallback sin `APP_ORIGIN`.
+ * Sin `APP_ORIGIN` se usa `req.nextUrl.origin`, que es el origen interno: no sale, porque Next vuelve relativa una
+ * `Location` de ese mismo origen.
  * No usar `redirectResponse`: con una `Location` relativa el proxy tira `ERR_INVALID_URL` y responde 500.
  */
 function redirectTo(req: NextRequest, pathname: string, status: 303 | 307): NextResponse {

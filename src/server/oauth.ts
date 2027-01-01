@@ -36,11 +36,11 @@ export function backendErrorCode(body: unknown): string | null {
     return isRecord(body) && isRecord(body.error) && typeof body.error.code === 'string' ? body.error.code : null;
 }
 
-/** Clave de `oauth-errors.data.ts` para un rechazo de SyntroAuth. `status` null = no respondió. */
-export function oauthErrorFor(status: number | null, code: string | null): string {
-    if (status === null || status === 429 || status >= 500) return 'oauth_unavailable';
+/** Clave de `oauth-errors.data.ts` para un rechazo de SyntroAuth. `status` o `body` null = no respondió o se cortó. */
+export function oauthErrorFor(status: number | null, body: unknown): string {
+    if (status === null || body === null || status === 429 || status >= 500) return 'oauth_unavailable';
     if (status === 400) return 'oauth_config';
-    if (status === 401 && code === 'OAUTH_STATE_INVALID') return 'oauth_state';
+    if (status === 401 && backendErrorCode(body) === 'OAUTH_STATE_INVALID') return 'oauth_state';
     return 'oauth';
 }
 
