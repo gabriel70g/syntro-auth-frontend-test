@@ -233,7 +233,7 @@ useEffect(() => {
 
 ```typescript
 // Handler cuando el usuario hace clic en "Continuar con Google"
-const handleOAuthLogin = (provider: string) => {
+const handleOAuthLogin = async (provider: string) => {
     const providerConfig = oauthProviders[provider.toLowerCase()];
     
     // Guard clause: verificar que esté disponible
@@ -243,7 +243,11 @@ const handleOAuthLogin = (provider: string) => {
     }
     
     // Redirigir a OAuth provider
-    authService.initiateOAuth(provider);
+    try {
+        await authService.initiateOAuth(provider);
+    } catch {
+        setError(`No se pudo iniciar el login con ${provider}`);
+    }
 };
 ```
 
